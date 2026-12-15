@@ -446,6 +446,12 @@
       "Analytics",
       "Core Pixel user context: isolation test + 3 parallel requests through its real Express keep their own user",
       "Pass"
+    ],
+    [
+      "HT-32",
+      "Figma",
+      "Missing-scope and team-refusal answers produce plain instructions; test reports readable teams",
+      "Pass"
     ]
   ],
   "checklist": [
@@ -549,6 +555,12 @@
       "Fix",
       "Core Pixel records who made each AI call (request context → usage_events.user_id). Applied on server, rebuilt; PR #1 updated.",
       "Done"
+    ],
+    [
+      "2026-12-15",
+      "Fix",
+      "Figma: exact refusal reason (missing permission / team access) and Test checks team access like the sync.",
+      "Done"
     ]
   ],
   "runs": [
@@ -620,6 +632,14 @@
       "Claude",
       "Core Pixel now records the signed-in user on every AI call (from today; older calls stay “Not recorded”)",
       "Fixed"
+    ],
+    [
+      "HI-05",
+      "Figma: ‘Connected’ on test but ‘token was refused’ on sync",
+      "Test only called /me; sync needs team/project/file read permissions (token scopes) and team membership.",
+      "Claude",
+      "Hub now shows Figma’s exact reason and Test checks the team too; owner creates a token with File content, File metadata, Projects read",
+      "Fixed (owner action needed)"
     ]
   ]
 }

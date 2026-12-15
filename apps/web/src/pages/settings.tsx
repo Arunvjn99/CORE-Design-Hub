@@ -391,11 +391,10 @@ function FigmaCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) 
   });
   const test = useMutation({
     mutationFn: () =>
-      api<TestResult>(
-        'POST',
-        '/api/v1/integrations/figma/test',
-        token.trim() ? { token: token.trim() } : {},
-      ),
+      api<TestResult>('POST', '/api/v1/integrations/figma/test', {
+        teamIds: teamIds(),
+        ...(token.trim() ? { token: token.trim() } : {}),
+      }),
   });
   const sync = useMutation({
     mutationFn: () => api<TestResult>('POST', '/api/v1/integrations/figma/sync'),

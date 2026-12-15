@@ -327,22 +327,30 @@ export function integrationRoutes(deps: AppDeps) {
 
   app.post('/figma/test', async (c) => {
     const auth = requireRole(c, 'admin');
-    const body = (await c.req.json().catch(() => ({}))) as { token?: unknown };
-    const token =
-      (typeof body.token === 'string' && body.token.trim()) ||
-      (await tx(deps, auth, async (t) => {
-        const [s] = await t
-          .select()
-          .from(integrationSettings)
-          .where(eq(integrationSettings.orgId, auth.orgId))
-          .limit(1);
-        return s?.figmaTokenEnc ? decryptSecret(s.figmaTokenEnc, key) : null;
-      }));
+    const body = (await c.req.json().catch(() => ({}))) as { token?: unknown; teamIds?: unknown };
+    const saved = await tx(deps, auth, async (t) => {
+      const [s] = await t
+        .select()
+        .from(integrationSettings)
+        .where(eq(integrationSettings.orgId, auth.orgId))
+        .limit(1);
+      return {
+        token: s?.figmaTokenEnc ? decryptSecret(s.figmaTokenEnc, key) : null,
+        teamIds: s?.figmaTeamIds ?? [],
+      };
+    });
+    const token = (typeof body.token === 'string' && body.token.trim()) || saved.token;
+    const typed = Array.isArray(body.teamIds)
+      ? body.teamIds
+          .filter((v): v is string => typeof v === 'string' && /^\d{5,25}$/.test(v))
+          .slice(0, 10)
+      : [];
+    const teamIds = typed.length ? typed : saved.teamIds;
     if (!token) throw badRequest('Paste a Figma personal access token.');
     try {
       return c.json({
         ok: true,
-        message: await testFigma(token, deps.fetchFn),
+        message: await testFigma(token, deps.fetchFn, teamIds),
       } satisfies TestResult);
     } catch (error) {
       return c.json({

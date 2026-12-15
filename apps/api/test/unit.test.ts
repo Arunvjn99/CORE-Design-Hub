@@ -19,7 +19,7 @@ import { dataBlock, groqChat } from '../src/integrations/groq';
 import { SOURCE_SQL } from '../src/services/analytics';
 import { adviseLeave, workingDays } from '@hub/contracts';
 import { fetchTeamAreaPaths } from '../src/integrations/azure';
-import { indexFigmaTeams, nodesFromDocument } from '../src/integrations/figma';
+import { indexFigmaTeams, nodesFromDocument, testFigma } from '../src/integrations/figma';
 import { decryptSecret, encryptSecret } from '../src/lib/crypto';
 import { averageCycleDays } from '../src/lib/mappers';
 import { diskStorage } from '../src/lib/storage';
@@ -394,5 +394,36 @@ describe('analytics sources', () => {
   it('only reads (no writes) from the other apps', () => {
     for (const q of Object.values(SOURCE_SQL))
       expect(q).not.toMatch(/\b(insert|update|delete|drop|alter)\b/i);
+  });
+});
+
+describe('figma errors', () => {
+  it('names the missing token permission from Figma’s answer', async () => {
+    const fetchFn = async (url: string) =>
+      url.endsWith('/me')
+        ? json({ handle: 'arun' })
+        : json(
+            {
+              status: 403,
+              err: 'Invalid scope(s): file_content:read. This endpoint requires the projects:read scope',
+            },
+            403,
+          );
+    await expect(testFigma('t', fetchFn, ['816975259149640991'])).rejects.toThrow(
+      /missing a permission \(.*:read\).*Projects/,
+    );
+    await expect(testFigma('t', fetchFn)).resolves.toBe('Connected as arun.');
+  });
+  it('explains team access refusals and reports readable teams', async () => {
+    const refused = async (url: string) =>
+      url.endsWith('/me') ? json({ handle: 'a' }) : json({ status: 403, err: 'Forbidden' }, 403);
+    await expect(testFigma('t', refused, ['123456'])).rejects.toThrow(
+      /refused access to this team/,
+    );
+    const ok = async (url: string) =>
+      url.endsWith('/me') ? json({ handle: 'a' }) : json({ name: 'UX', projects: [{}, {}] });
+    await expect(testFigma('t', ok, ['123456'])).resolves.toBe(
+      'Connected as a. Can read UX (2 projects).',
+    );
   });
 });

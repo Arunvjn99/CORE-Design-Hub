@@ -18,24 +18,63 @@ const FRAME_TYPES = new Set(['FRAME', 'SECTION', 'COMPONENT', 'COMPONENT_SET']);
 
 export class FigmaError extends Error {}
 
+/** Permissions (scopes) a Figma personal access token needs for the Hub. */
+export const FIGMA_SCOPES_HELP =
+  'In Figma: Settings → Security → Personal access tokens → Generate new token, with read access to ' +
+  '“File content”, “File metadata” and “Projects” (and “Current user”). Paste the new token here.';
+
 async function get(fetchFn: FetchLike, path: string, token: string): Promise<unknown> {
   const res = await fetchFn(`${API}${path}`, {
     redirect: 'error',
     signal: AbortSignal.timeout(30_000),
     headers: { 'x-figma-token': token, accept: 'application/json' },
   });
-  if (res.status === 403 || res.status === 401)
-    throw new FigmaError('The Figma token was refused.');
-  if (res.status === 404) throw new FigmaError('Figma team or file not found.');
+  if (res.status === 403 || res.status === 401) {
+    // Figma explains the refusal in the body, e.g. "Invalid scope(s) ... requires the projects:read scope".
+    const body = (await res.json().catch(() => null)) as { err?: string; message?: string } | null;
+    const why = String(body?.err ?? body?.message ?? '');
+    const scope = /scope/i.test(why) ? (why.match(/[a-z_]+:read/i)?.[0] ?? null) : null;
+    if (scope || /scope/i.test(why))
+      throw new FigmaError(
+        `Your Figma token is missing a permission${scope ? ` (${scope})` : ''}. ${FIGMA_SCOPES_HELP}`,
+      );
+    if (path.startsWith('/teams/'))
+      throw new FigmaError(
+        'Figma refused access to this team. Check the team id, and that the token’s owner is a member of the team. ' +
+          FIGMA_SCOPES_HELP,
+      );
+    throw new FigmaError(
+      `The Figma token was refused${why ? ` (${why})` : ''}. ${FIGMA_SCOPES_HELP}`,
+    );
+  }
+  if (res.status === 404)
+    throw new FigmaError(
+      path.startsWith('/teams/')
+        ? 'Figma team not found. Copy the number after /team/ in the team page link.'
+        : 'Figma file not found.',
+    );
   if (res.status === 429)
     throw new FigmaError('Figma rate limit reached; try again in a few minutes.');
   if (!res.ok) throw new FigmaError(`Figma answered ${res.status}.`);
   return res.json();
 }
 
-export async function testFigma(token: string, fetchFn: FetchLike = fetch): Promise<string> {
+/** Checks the token AND the same team access the sync needs, so a passing test means sync works. */
+export async function testFigma(
+  token: string,
+  fetchFn: FetchLike = fetch,
+  teamIds: string[] = [],
+): Promise<string> {
   const me = (await get(fetchFn, '/me', token)) as { handle?: string; email?: string };
-  return `Connected as ${me.handle ?? 'Figma user'}.`;
+  const teams: string[] = [];
+  for (const id of teamIds) {
+    const t = (await get(fetchFn, `/teams/${encodeURIComponent(id)}/projects`, token)) as {
+      name?: string;
+      projects?: unknown[];
+    };
+    teams.push(`${t.name ?? id} (${String(t.projects?.length ?? 0)} projects)`);
+  }
+  return `Connected as ${me.handle ?? 'Figma user'}.${teams.length ? ` Can read ${teams.join(', ')}.` : ''}`;
 }
 
 interface FigmaNode {
