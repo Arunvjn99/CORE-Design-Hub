@@ -125,6 +125,7 @@ function AzureCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) 
   const [orgUrl, setOrgUrl] = useState(a.orgUrl ?? '');
   const [project, setProject] = useState(a.project ?? '');
   const [areas, setAreas] = useState(a.areaPaths.join('\n'));
+  const [team, setTeam] = useState('');
   const [token, setToken] = useState('');
   const [hook, setHook] = useState<{ username: string; password: string } | null>(null);
   const body = () => ({
@@ -134,11 +135,17 @@ function AzureCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) 
       .split('\n')
       .map((s) => s.trim())
       .filter(Boolean),
+    ...(team.trim() ? { team: team.trim() } : {}),
     ...(token.trim() ? { token: token.trim() } : {}),
   });
   const save = useMutation({
     mutationFn: () => api<Integrations>('PUT', '/api/v1/integrations/azure', body()),
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      // Show what the Hub worked out from the link (organization, project, team area paths).
+      setOrgUrl(saved.azure.orgUrl ?? '');
+      setProject(saved.azure.project ?? '');
+      setAreas(saved.azure.areaPaths.join('\n'));
+      setTeam('');
       setToken('');
       refresh();
     },
@@ -186,7 +193,10 @@ function AzureCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) 
         {(save.error ?? test.error ?? sync.error) && (
           <Alert>{errorText(save.error ?? test.error ?? sync.error)}</Alert>
         )}
-        <Field label="Organization URL" hint="e.g. https://dev.azure.com/your-org">
+        <Field
+          label="Organization or board link"
+          hint="Easiest: paste your team board link from the browser. The Hub reads the organization, project and team from it."
+        >
           {(id, d) => (
             <Input
               id={id}
@@ -195,30 +205,44 @@ function AzureCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) 
               disabled={!isAdmin}
               value={orgUrl}
               onChange={(e) => setOrgUrl(e.target.value)}
-              placeholder="https://dev.azure.com/…"
+              placeholder="https://dev.azure.com/…/_boards/board/t/…"
             />
           )}
         </Field>
-        <Field label="Project">
-          {(id) => (
-            <Input
-              id={id}
-              required
-              disabled={!isAdmin}
-              value={project}
-              onChange={(e) => setProject(e.target.value)}
-            />
-          )}
-        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Project" hint="Optional with a board link">
+            {(id, d) => (
+              <Input
+                id={id}
+                aria-describedby={d}
+                disabled={!isAdmin}
+                value={project}
+                onChange={(e) => setProject(e.target.value)}
+                placeholder="e.g. CORE 2.0"
+              />
+            )}
+          </Field>
+          <Field label="Team" hint="Its area paths are used">
+            {(id, d) => (
+              <Input
+                id={id}
+                aria-describedby={d}
+                disabled={!isAdmin}
+                value={team}
+                onChange={(e) => setTeam(e.target.value)}
+                placeholder="e.g. UX Team"
+              />
+            )}
+          </Field>
+        </div>
         <Field
           label="Design team area paths"
-          hint="One per line, e.g. Project\\Design. Sub-areas are included."
+          hint="Optional. One per line, e.g. CORE 2.0\\UX. Leave empty to use the team’s own area paths. Sub-areas are included."
         >
           {(id, d) => (
             <Textarea
               id={id}
               aria-describedby={d}
-              required
               disabled={!isAdmin}
               value={areas}
               onChange={(e) => setAreas(e.target.value)}
@@ -255,11 +279,7 @@ function AzureCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) 
               <Button type="submit" variant="primary" loading={save.isPending}>
                 Save
               </Button>
-              <Button
-                onClick={() => test.mutate()}
-                loading={test.isPending}
-                disabled={!orgUrl || !project}
-              >
+              <Button onClick={() => test.mutate()} loading={test.isPending} disabled={!orgUrl}>
                 Test connection
               </Button>
             </>

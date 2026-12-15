@@ -148,6 +148,13 @@
       "Done"
     ],
     [
+      "H8-4",
+      "D1",
+      "Azure",
+      "Settings accept a pasted board link: organization, project and team read from it; team area paths fetched from Azure; clear not-found messages",
+      "Done"
+    ],
+    [
       "H9-1",
       "Next",
       "Azure",
@@ -335,6 +342,12 @@
       "Live",
       "Public HTTPS health, Supabase auth mode and signed-out 401 on the live server",
       "Pass"
+    ],
+    [
+      "HT-24",
+      "Azure",
+      "Wrong project + board link pasted as area path → project CORE 2.0, team UX Team; team area paths read from Azure; not-found names the project/team",
+      "Pass"
     ]
   ],
   "checklist": [
@@ -414,6 +427,12 @@
       "Deploy",
       "Release 3ba621b live on port 9445: health 200, Supabase sign-in mode, signed-out 401; shared proxy patched with backup, other app still 200, AI Studio still 200.",
       "Done"
+    ],
+    [
+      "2026-12-15",
+      "Fix",
+      "Azure settings: accept the team board link, auto-detect project/team and area paths, plainer errors. Deployed.",
+      "Done"
     ]
   ],
   "runs": [
@@ -469,6 +488,14 @@
       "Claude",
       "Re-run install-edge.sh --apply after that app redeploys (same as AI Studio)",
       "Open"
+    ],
+    [
+      "HI-03",
+      "Azure test said 'organization or project not found'",
+      "Project was typed as 'CORE UX' (real name 'CORE 2.0') and the board link was pasted as an area path.",
+      "Claude",
+      "Hub now reads the board link and the team's area paths; owner re-saves Settings",
+      "Fixed"
     ]
   ]
 }

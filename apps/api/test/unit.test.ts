@@ -13,6 +13,8 @@ import {
   testAzure,
   workItemIdFromHook,
 } from '../src/integrations/azure';
+import { normalizeAzureInput } from '../src/routes/integrations';
+import { fetchTeamAreaPaths } from '../src/integrations/azure';
 import { indexFigmaTeams, nodesFromDocument } from '../src/integrations/figma';
 import { decryptSecret, encryptSecret } from '../src/lib/crypto';
 import { averageCycleDays } from '../src/lib/mappers';
@@ -248,5 +250,80 @@ describe('config empties', () => {
       loadConfig({ ...baseEnv, AUTH_MODE: 'dev', SUPABASE_URL: '', SUPABASE_PUBLISHABLE_KEY: '' })
         .SUPABASE_URL,
     ).toBeUndefined();
+  });
+});
+
+describe('azure settings from what people paste', () => {
+  const BOARD =
+    'https://dev.azure.com/Congruent-Products/CORE%202.0/_boards/board/t/UX%20Team/Backlog%20items';
+  it('fixes a wrong project and a board link pasted as an area path', () => {
+    expect(
+      normalizeAzureInput({
+        orgUrl: 'https://dev.azure.com/Congruent-Products',
+        project: 'CORE UX',
+        areaPaths: [
+          'https://dev.azure.com/Congruent-Products/CORE%202.0/_boards/board/t/UX%20Team',
+        ],
+      }),
+    ).toEqual({
+      orgUrl: 'https://dev.azure.com/Congruent-Products',
+      project: 'CORE 2.0',
+      team: 'UX Team',
+      areaPaths: [],
+    });
+  });
+  it('accepts the board link alone in the organization field', () => {
+    expect(normalizeAzureInput({ orgUrl: BOARD, project: '', areaPaths: [] })).toMatchObject({
+      project: 'CORE 2.0',
+      team: 'UX Team',
+    });
+  });
+  it('keeps typed area paths and explains what is missing', () => {
+    expect(
+      normalizeAzureInput({
+        orgUrl: 'https://dev.azure.com/a',
+        project: 'P',
+        areaPaths: ['P\\Design'],
+      }).areaPaths,
+    ).toEqual(['P\\Design']);
+    expect(() =>
+      normalizeAzureInput({ orgUrl: 'https://dev.azure.com/a', project: 'P', areaPaths: [] }),
+    ).toThrow(/area path/);
+    expect(() =>
+      normalizeAzureInput({ orgUrl: 'not a link', project: 'P', areaPaths: ['x'] }),
+    ).toThrow(/Azure DevOps link/);
+  });
+  it('reads a team’s area paths from Azure', async () => {
+    const fetchFn = vi.fn(async (url: string) => {
+      expect(url).toBe(
+        'https://dev.azure.com/acme/CORE%202.0/UX%20Team/_apis/work/teamsettings/teamfieldvalues?api-version=7.1',
+      );
+      return json({
+        defaultValue: 'CORE 2.0\\UX',
+        values: [{ value: 'CORE 2.0\\UX', includeChildren: true }],
+      });
+    });
+    await expect(
+      fetchTeamAreaPaths(
+        { orgUrl: 'https://dev.azure.com/acme', project: 'CORE 2.0', token: 't' },
+        'UX Team',
+        fetchFn,
+      ),
+    ).resolves.toEqual(['CORE 2.0\\UX']);
+    await expect(
+      fetchTeamAreaPaths(
+        { orgUrl: 'https://dev.azure.com/acme', project: 'P', token: 't' },
+        'Nope',
+        async () => json({}, 404),
+      ),
+    ).rejects.toThrow(/Team “Nope” was not found/);
+  });
+  it('names the project when it is not found', async () => {
+    await expect(
+      testAzure(
+        { orgUrl: 'https://dev.azure.com/acme', project: 'CORE UX', token: 't' },
+        async () => json({}, 404),
+      ),
+    ).rejects.toThrow(/Project “CORE UX” was not found/);
   });
 });

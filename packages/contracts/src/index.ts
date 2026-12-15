@@ -209,15 +209,13 @@ export const decideLeaveSchema = z.object({ decision: z.enum(['approved', 'rejec
 
 export const azureSettingsInputSchema = z
   .object({
-    orgUrl: z
-      .string()
-      .trim()
-      .url()
-      .refine((v) => /^https:\/\/(dev\.azure\.com\/[^/]+|[^/]+\.visualstudio\.com)\/?$/.test(v), {
-        message: 'Use https://dev.azure.com/<organization>',
-      }),
-    project: z.string().trim().min(1).max(200),
-    areaPaths: z.array(z.string().trim().min(1).max(400)).min(1).max(20),
+    /** The organization link, or any board / backlog link copied from the browser. */
+    orgUrl: z.string().trim().min(1).max(2000),
+    project: z.string().trim().max(200).default(''),
+    /** Area paths, one per entry. May be empty when a team (or a board link) is given. */
+    areaPaths: z.array(z.string().trim().min(1).max(2000)).max(20).default([]),
+    /** Azure DevOps team; its area paths are read from Azure when none are given. */
+    team: z.string().trim().max(200).optional(),
     /** Personal access token. Leave out to keep the saved one. */
     token: z.string().trim().min(20).max(400).optional(),
   })
@@ -351,6 +349,49 @@ export const auditEntrySchema = z.object({
 export type AuditEntry = z.infer<typeof auditEntrySchema>;
 
 /* ───────── Helpers shared by API and web ───────── */
+
+export interface AzureLink {
+  orgUrl: string;
+  project: string | null;
+  team: string | null;
+}
+
+/**
+ * Reads organization, project and team from any Azure DevOps link, e.g.
+ * https://dev.azure.com/Org/CORE%202.0/_boards/board/t/UX%20Team/Backlog%20items
+ */
+export function parseAzureLink(input: string): AzureLink | null {
+  let url: URL;
+  try {
+    url = new URL(input.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:') return null;
+  const parts = url.pathname
+    .split('/')
+    .filter(Boolean)
+    .map((p) => decodeURIComponent(p));
+  let orgUrl: string;
+  let rest: string[];
+  if (url.hostname === 'dev.azure.com') {
+    const org = parts[0];
+    if (!org) return null;
+    orgUrl = `https://dev.azure.com/${encodeURIComponent(org)}`;
+    rest = parts.slice(1);
+  } else if (url.hostname.endsWith('.visualstudio.com')) {
+    orgUrl = `https://${url.hostname}`;
+    rest = parts;
+  } else return null;
+  const project = rest[0] && !rest[0].startsWith('_') ? rest[0] : null;
+  // Team boards: /_boards/board/t/<team>/... ; team backlogs: /_backlogs/backlog/<team>/...
+  let team: string | null = null;
+  const t = rest.indexOf('t');
+  if (rest.includes('_boards') && t > 0 && rest[t + 1]) team = rest[t + 1] ?? null;
+  const b = rest.indexOf('backlog');
+  if (!team && rest.includes('_backlogs') && b > 0 && rest[b + 1]) team = rest[b + 1] ?? null;
+  return { orgUrl, project, team };
+}
 
 /** Whole days between two ISO dates (b - a). */
 export function daysBetween(a: string, b: string): number {

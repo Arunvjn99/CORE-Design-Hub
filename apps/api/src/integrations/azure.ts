@@ -114,24 +114,64 @@ async function call(fetchFn: FetchLike, url: string, token: string, init: Reques
   });
   if (res.status === 401 || res.status === 203)
     throw new AzureError('The Azure token was refused. Check it has Work Items (Read) access.');
-  if (res.status === 404) throw new AzureError('Azure organization or project not found.');
+  if (res.status === 404)
+    throw new AzureError('Azure organization, project or team not found.', true);
   if (!res.ok) throw new AzureError(`Azure DevOps answered ${res.status}.`);
   return res.json() as Promise<unknown>;
 }
 
-export class AzureError extends Error {}
+export class AzureError extends Error {
+  constructor(
+    message: string,
+    readonly notFound = false,
+  ) {
+    super(message);
+  }
+}
+
+/** Area paths of an Azure DevOps team (the team's "Areas" settings). */
+export async function fetchTeamAreaPaths(
+  cfg: Omit<AzureConfig, 'areaPaths'>,
+  team: string,
+  fetchFn: FetchLike = fetch,
+): Promise<string[]> {
+  let data: { values?: { value?: string }[]; defaultValue?: string };
+  try {
+    data = (await call(
+      fetchFn,
+      `${base(cfg.orgUrl)}/${encodeURIComponent(cfg.project)}/${encodeURIComponent(team)}/_apis/work/teamsettings/teamfieldvalues?${API}`,
+      cfg.token,
+    )) as typeof data;
+  } catch (error) {
+    if (error instanceof AzureError && error.notFound)
+      throw new AzureError(`Team “${team}” was not found in project “${cfg.project}”.`);
+    throw error;
+  }
+  const paths = (data.values ?? []).map((v) => v.value).filter((v): v is string => Boolean(v));
+  if (paths.length === 0 && data.defaultValue) paths.push(data.defaultValue);
+  if (paths.length === 0)
+    throw new AzureError(`Team “${team}” has no area paths set in Azure DevOps.`);
+  return paths;
+}
 
 export async function testAzure(
   cfg: Omit<AzureConfig, 'areaPaths'>,
   fetchFn: FetchLike = fetch,
 ): Promise<string> {
-  const data = (await call(
-    fetchFn,
-    `${base(cfg.orgUrl)}/_apis/projects/${encodeURIComponent(cfg.project)}?${API}`,
-    cfg.token,
-  )) as {
-    name?: string;
-  };
+  let data: { name?: string };
+  try {
+    data = (await call(
+      fetchFn,
+      `${base(cfg.orgUrl)}/_apis/projects/${encodeURIComponent(cfg.project)}?${API}`,
+      cfg.token,
+    )) as { name?: string };
+  } catch (error) {
+    if (error instanceof AzureError && error.notFound)
+      throw new AzureError(
+        `Project “${cfg.project}” was not found in ${cfg.orgUrl}. Use the project name exactly as Azure DevOps shows it (it is in the board link, after the organization).`,
+      );
+    throw error;
+  }
   return `Connected to project “${data.name ?? cfg.project}”.`;
 }
 
