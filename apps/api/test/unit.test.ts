@@ -426,6 +426,24 @@ describe('figma errors', () => {
   });
 });
 
+describe('figma live wording', () => {
+  it('recognises Figma’s current “requires … projects:read” message', async () => {
+    const fetchFn = async (url: string) =>
+      url.endsWith('/me')
+        ? json({ handle: 'a' })
+        : json(
+            {
+              error: true,
+              status: 403,
+              message:
+                'Invalid scope: ["current_user:read", "file_content:read"]. This endpoint requires the file_read or files:read or projects:read scope.',
+            },
+            403,
+          );
+    await expect(testFigma('t', fetchFn, ['816975259149640991'])).rejects.toThrow(/file links/);
+  });
+});
+
 describe('figma sources', () => {
   it('reads team ids, team links and file links', async () => {
     const { parseFigmaSource } = await import('@hub/contracts');

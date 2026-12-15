@@ -34,7 +34,11 @@ async function get(fetchFn: FetchLike, path: string, token: string): Promise<unk
     const body = (await res.json().catch(() => null)) as { err?: string; message?: string } | null;
     const why = String(body?.err ?? body?.message ?? '');
     // Figma lists the token's scopes and then the one it needs: "...requires the projects:read scope".
-    const scope = /requires? (?:the )?([a-z_]+:[a-z_]+)/i.exec(why)?.[1] ?? null;
+    // Figma: "Invalid scope: [...]. This endpoint requires the file_read or files:read or projects:read scope."
+    const needs = why.split(/requires?/i)[1] ?? '';
+    const scope = /projects:read/.test(needs)
+      ? 'projects:read'
+      : (/([a-z_]+:[a-z_]+)/i.exec(needs)?.[1] ?? null);
     if (scope === 'projects:read')
       throw new FigmaError(
         'Your Figma token can’t list team projects (it needs the “Projects: read” permission, which ' +
