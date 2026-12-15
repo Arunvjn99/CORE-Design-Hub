@@ -1,0 +1,467 @@
+{
+  "plan": [
+    [
+      "H0-1",
+      "D1",
+      "Setup",
+      "Read new repo, AI Studio sign-in, deploy setup and server layout",
+      "Done"
+    ],
+    [
+      "H0-2",
+      "D1",
+      "Setup",
+      "pnpm workspace, strict TypeScript, ESLint, Prettier, shared contracts (zod)",
+      "Done"
+    ],
+    [
+      "H1-1",
+      "D1",
+      "Database",
+      "PostgreSQL schema: orgs, users, sessions, settings, tickets, notes, attachments, leave, Figma index, audit log",
+      "Done"
+    ],
+    [
+      "H1-2",
+      "D1",
+      "Database",
+      "Row-level security on every table; app runs as non-owner role hub_app; audit log append-only",
+      "Done"
+    ],
+    [
+      "H2-1",
+      "D1",
+      "Sign-in",
+      "Same Supabase email/password sign-in as CORE AI Studio; allow-list; own session cookie + CSRF",
+      "Done"
+    ],
+    [
+      "H2-2",
+      "D1",
+      "Sign-in",
+      "First allowed admin becomes Admin; roles Admin / Design head / Member; dev sign-in only off production",
+      "Done"
+    ],
+    [
+      "H3-1",
+      "D1",
+      "Azure",
+      "Azure DevOps settings page: org URL, project, area paths, encrypted token; test connection",
+      "Done"
+    ],
+    [
+      "H3-2",
+      "D1",
+      "Azure",
+      "Sync: WIQL + batch fetch, state mapping, assignee by email; keeps Hub status unless Azure closes it",
+      "Done"
+    ],
+    [
+      "H3-3",
+      "D1",
+      "Azure",
+      "Service-hook webhook for live updates (basic auth, per-org secret)",
+      "Done"
+    ],
+    [
+      "H4-1",
+      "D1",
+      "Figma",
+      "Figma settings (team ids + encrypted token), test, index files/pages/frames for search",
+      "Done"
+    ],
+    [
+      "H4-2",
+      "D1",
+      "Figma",
+      "Search finds Figma frames and opens Figma at the exact node",
+      "Done"
+    ],
+    [
+      "H5-1",
+      "D1",
+      "Tickets",
+      "Board (drag to change status) + list, filters, ticket drawer, manual tickets",
+      "Done"
+    ],
+    [
+      "H5-2",
+      "D1",
+      "Tickets",
+      "Notes, follow-ups with reminder dates, Figma link per ticket, file attachments (storage volume)",
+      "Done"
+    ],
+    [
+      "H6-1",
+      "D1",
+      "People",
+      "Team page: roles, titles, skills, load, on-leave status; admin turns accounts off",
+      "Done"
+    ],
+    [
+      "H6-2",
+      "D1",
+      "Leave",
+      "Leave calendar, requests, approvals by heads, cancel; availability on dashboards",
+      "Done"
+    ],
+    [
+      "H7-1",
+      "D1",
+      "Views",
+      "Design head view: who works on what, delays, capacity, this week's leave, pending approvals",
+      "Done"
+    ],
+    [
+      "H7-2",
+      "D1",
+      "Views",
+      "Team member view: my tickets, follow-ups due, my leave, AI Studio / Core Pixel launch tiles",
+      "Done"
+    ],
+    [
+      "H7-3",
+      "D1",
+      "UI",
+      "Glass + aurora gradient design, dark/light theme, reduced-motion/transparency fallbacks, mobile layout",
+      "Done"
+    ],
+    [
+      "H8-1",
+      "D1",
+      "Quality",
+      "Unit tests (API, contracts, web) + end-to-end API test against the running stack",
+      "Done"
+    ],
+    [
+      "H8-2",
+      "D1",
+      "Deploy",
+      "Docker images (api, web), local stack, production compose, deploy scripts, shared-proxy installer",
+      "Done"
+    ],
+    [
+      "H8-3",
+      "D1",
+      "Deploy",
+      "First draft live on Hostinger at port 9445 (images shipped over SSH)",
+      "In progress"
+    ],
+    [
+      "H9-1",
+      "Next",
+      "Azure",
+      "Owner adds Azure DevOps token + design area paths in Settings, runs first sync",
+      "Planned"
+    ],
+    [
+      "H9-2",
+      "Next",
+      "Figma",
+      "Owner adds Figma token + team ids, runs first Figma sync",
+      "Planned"
+    ],
+    [
+      "H9-3",
+      "Next",
+      "Sync",
+      "Scheduled background sync (every 15 min) and sync history",
+      "Planned"
+    ],
+    [
+      "H9-4",
+      "Next",
+      "Ecosystem",
+      "Single sign-on hand-off to AI Studio and Core Pixel (one sign-in across apps)",
+      "Planned"
+    ],
+    [
+      "H9-5",
+      "Next",
+      "Analytics",
+      "Analytics page: throughput, cycle time trend, per-person metrics",
+      "Planned"
+    ],
+    [
+      "H9-6",
+      "Next",
+      "Quality",
+      "Playwright e2e for the web app; CI workflow on GitHub",
+      "Planned"
+    ],
+    [
+      "H9-7",
+      "Next",
+      "Ops",
+      "Nightly database backup + restore test for the Hub",
+      "Planned"
+    ]
+  ],
+  "tests": [
+    [
+      "HT-01",
+      "Health",
+      "Health endpoint answers 200 with storage ready",
+      "Pass"
+    ],
+    [
+      "HT-02",
+      "Sign-in",
+      "Signed-out session is 401; dev sign-in works only outside production",
+      "Pass"
+    ],
+    [
+      "HT-03",
+      "Sign-in",
+      "Supabase token verified with Supabase Auth; email allow-list applied; unconfirmed / banned refused",
+      "Pass"
+    ],
+    [
+      "HT-04",
+      "Roles",
+      "Bootstrap admin becomes Admin; new users are Members; member cannot change roles",
+      "Pass"
+    ],
+    [
+      "HT-05",
+      "Security",
+      "Writes without the CSRF token are refused (403)",
+      "Pass"
+    ],
+    [
+      "HT-06",
+      "Tickets",
+      "Create, assign, overdue days computed; assignee moves own ticket; member cannot move others' tickets",
+      "Pass"
+    ],
+    [
+      "HT-07",
+      "Tickets",
+      "List loads; filters by assignee/status; filter text with % and _ is safe",
+      "Pass"
+    ],
+    [
+      "HT-08",
+      "Tickets",
+      "Non-figma.com links refused",
+      "Pass"
+    ],
+    [
+      "HT-09",
+      "Files",
+      "Upload allowed types, HTML refused (415), download as attachment, private to signed-in users",
+      "Pass"
+    ],
+    [
+      "HT-10",
+      "Leave",
+      "Request, member cannot approve, admin approves, calendar shows it",
+      "Pass"
+    ],
+    [
+      "HT-11",
+      "Views",
+      "Head dashboard shows delays; member blocked from team view; my-work lists own tickets",
+      "Pass"
+    ],
+    [
+      "HT-12",
+      "Search",
+      "Search finds tickets (and Figma index items)",
+      "Pass"
+    ],
+    [
+      "HT-13",
+      "Settings",
+      "Only admins change settings; Azure token saved encrypted and never returned",
+      "Pass"
+    ],
+    [
+      "HT-14",
+      "Webhook",
+      "Azure webhook with wrong password refused",
+      "Pass"
+    ],
+    [
+      "HT-15",
+      "Audit",
+      "Audit log records settings, leave and ticket changes",
+      "Pass"
+    ],
+    [
+      "HT-16",
+      "Database",
+      "As hub_app: no rows without org; none for another org; audit log cannot be updated/deleted",
+      "Pass"
+    ],
+    [
+      "HT-17",
+      "Azure",
+      "WIQL escaping, state mapping, work item mapping, batch fetch with basic auth (mocked)",
+      "Pass"
+    ],
+    [
+      "HT-18",
+      "Figma",
+      "Pages + top-level frames indexed; unreadable files kept by name (mocked)",
+      "Pass"
+    ],
+    [
+      "HT-19",
+      "Crypto",
+      "Token encryption round-trips and detects tampering",
+      "Pass"
+    ],
+    [
+      "HT-20",
+      "Storage",
+      "Storage keys cannot escape the upload folder",
+      "Pass"
+    ],
+    [
+      "HT-21",
+      "Web",
+      "Dev sign-in form posts and refreshes the session; error messages in plain words",
+      "Pass"
+    ],
+    [
+      "HT-22",
+      "UI",
+      "Desktop + phone (375px) layouts: no horizontal overflow; drawer, board, calendar render",
+      "Pass"
+    ],
+    [
+      "HT-23",
+      "Live",
+      "Public HTTPS health, Supabase auth mode and signed-out 401 on the live server",
+      "Planned"
+    ]
+  ],
+  "checklist": [
+    [
+      "Security",
+      "Every table has org_id and FORCE row-level security",
+      "Done"
+    ],
+    [
+      "Security",
+      "App connects as non-owner role; migrations run as owner",
+      "Done"
+    ],
+    [
+      "Security",
+      "Azure / Figma tokens encrypted (AES-256-GCM); never returned to the browser",
+      "Done"
+    ],
+    [
+      "Security",
+      "Session cookie httpOnly + Secure + SameSite=Lax; CSRF header on writes",
+      "Done"
+    ],
+    [
+      "Security",
+      "Strict CSP, no inline scripts; uploads allow-listed and served as attachments",
+      "Done"
+    ],
+    [
+      "Security",
+      "No secrets in git: .env and deploy.env ignored; server env created on the server",
+      "Done"
+    ],
+    [
+      "Audit",
+      "Every write audited; audit log append-only",
+      "Done"
+    ],
+    [
+      "Ops",
+      "Containers read-only/no-new-privileges where possible; health checks; log rotation",
+      "Done"
+    ],
+    [
+      "Ops",
+      "Shared proxy patch backs up, validates and restores on failure",
+      "Done"
+    ]
+  ],
+  "log": [
+    [
+      "2026-12-15",
+      "Plan",
+      "Ecosystem idea whiteboarded: Hub + CORE AI Studio + Core Pixel; separate apps and databases, one Supabase sign-in.",
+      "Done"
+    ],
+    [
+      "2026-12-15",
+      "Build",
+      "First draft of CORE Design Hub: API (Hono + Drizzle + Postgres RLS), web (React + Tailwind glass UI), storage, Azure + Figma sync, leave, views.",
+      "Done"
+    ],
+    [
+      "2026-12-15",
+      "Test",
+      "28 unit tests + 38 end-to-end API checks + database RLS checks pass; desktop and phone layouts checked in the browser.",
+      "Done"
+    ],
+    [
+      "2026-12-15",
+      "Fix",
+      "Ticket list sort clause failed in Postgres (found in the browser); fixed and added list checks to the end-to-end test.",
+      "Done"
+    ],
+    [
+      "2026-12-15",
+      "Deploy",
+      "Ship images to Hostinger, add port 9445 to the shared proxy, smoke test.",
+      "In progress"
+    ]
+  ],
+  "runs": [
+    [
+      "2026-12-15",
+      "Unit tests",
+      "contracts 6, api 17, web 5",
+      "28/28 passed",
+      "Pass"
+    ],
+    [
+      "2026-12-15",
+      "Repo checks",
+      "format, lint, typecheck, test, build",
+      "pnpm check exit 0",
+      "Pass"
+    ],
+    [
+      "2026-12-15",
+      "E2E API",
+      "scripts/integration.mjs against local Docker stack",
+      "All checks passed",
+      "Pass"
+    ],
+    [
+      "2026-12-15",
+      "Database",
+      "RLS as hub_app",
+      "0 rows without org / other org; audit_log update+delete denied",
+      "Pass"
+    ]
+  ],
+  "issues": [
+    [
+      "HI-01",
+      "Azure and Figma not connected yet",
+      "Needs the owner's Azure DevOps token, project and design area paths, and a Figma token + team ids.",
+      "Owner",
+      "Open Settings in the Hub and paste them; press Test, Save, Sync now",
+      "Open"
+    ],
+    [
+      "HI-02",
+      "Proxy patch undone by the other app's redeploy",
+      "The shared Caddy belongs to another app; its deploy re-copies its compose file.",
+      "Claude",
+      "Re-run install-edge.sh --apply after that app redeploys (same as AI Studio)",
+      "Open"
+    ]
+  ]
+}

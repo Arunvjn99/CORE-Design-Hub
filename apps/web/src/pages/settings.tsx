@@ -1,0 +1,515 @@
+import type { Integrations, Session, TestResult } from '@hub/contracts';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { CheckCircle2, Copy, KeyRound, Link2, RefreshCw, Workflow, XCircle } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Field,
+  FigmaIcon,
+  Input,
+  PageHeader,
+  Spinner,
+  Textarea,
+} from '../components/ui';
+import { api, errorText } from '../lib/api';
+import { timeAgo } from '../lib/format';
+import { keys, useIntegrations } from '../lib/queries';
+
+export function SettingsPage({ session }: { session: Session }) {
+  const q = useIntegrations(true);
+  const isAdmin = session.user.role === 'admin';
+  return (
+    <div className="fade-in">
+      <PageHeader
+        title="Settings"
+        subtitle="Connect Azure DevOps and Figma. Tokens are encrypted and never shown again."
+      />
+      {!isAdmin && (
+        <div className="mb-4">
+          <Alert tone="info">
+            Only an admin can change these settings. Design heads can run a sync.
+          </Alert>
+        </div>
+      )}
+      {q.isPending && <Spinner />}
+      {q.isError && <Alert>{errorText(q.error)}</Alert>}
+      {q.data && (
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+          <AzureCard data={q.data} isAdmin={isAdmin} />
+          <div className="space-y-6">
+            <FigmaCard data={q.data} isAdmin={isAdmin} />
+            <AppsCard data={q.data} isAdmin={isAdmin} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Status({
+  configured,
+  lastSyncAt,
+  lastError,
+  count,
+  unit,
+}: {
+  configured: boolean;
+  lastSyncAt: string | null;
+  lastError: string | null;
+  count: number | null;
+  unit: string;
+}) {
+  if (!configured) return <Badge>Not connected</Badge>;
+  if (lastError)
+    return (
+      <Badge tone="danger">
+        <XCircle className="size-3" aria-hidden /> Last sync failed
+      </Badge>
+    );
+  return (
+    <Badge tone="success">
+      <CheckCircle2 className="size-3" aria-hidden />
+      {lastSyncAt
+        ? `${String(count ?? 0)} ${unit} · ${timeAgo(lastSyncAt)}`
+        : 'Connected · not synced yet'}
+    </Badge>
+  );
+}
+
+function Header({
+  icon,
+  title,
+  text,
+  status,
+}: {
+  icon: ReactNode;
+  title: string;
+  text: string;
+  status: ReactNode;
+}) {
+  return (
+    <div className="mb-5 flex items-start gap-4">
+      <span className="bg-brand rounded-2xl p-3 text-white shadow-lg">{icon}</span>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-base font-semibold">{title}</h2>
+          {status}
+        </div>
+        <p className="mt-0.5 text-sm text-text-muted">{text}</p>
+      </div>
+    </div>
+  );
+}
+
+function ResultLine({ result }: { result: TestResult | undefined }) {
+  if (!result) return null;
+  return <Alert tone={result.ok ? 'success' : 'danger'}>{result.message}</Alert>;
+}
+
+function useRefresh() {
+  const queryClient = useQueryClient();
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: keys.integrations });
+    void queryClient.invalidateQueries({ queryKey: ['tickets'] });
+    void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    void queryClient.invalidateQueries({ queryKey: keys.session });
+  };
+}
+
+function AzureCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) {
+  const a = data.azure;
+  const refresh = useRefresh();
+  const [orgUrl, setOrgUrl] = useState(a.orgUrl ?? '');
+  const [project, setProject] = useState(a.project ?? '');
+  const [areas, setAreas] = useState(a.areaPaths.join('\n'));
+  const [token, setToken] = useState('');
+  const [hook, setHook] = useState<{ username: string; password: string } | null>(null);
+  const body = () => ({
+    orgUrl: orgUrl.trim(),
+    project: project.trim(),
+    areaPaths: areas
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    ...(token.trim() ? { token: token.trim() } : {}),
+  });
+  const save = useMutation({
+    mutationFn: () => api<Integrations>('PUT', '/api/v1/integrations/azure', body()),
+    onSuccess: () => {
+      setToken('');
+      refresh();
+    },
+  });
+  const test = useMutation({
+    mutationFn: () => api<TestResult>('POST', '/api/v1/integrations/azure/test', body()),
+  });
+  const sync = useMutation({
+    mutationFn: () => api<TestResult>('POST', '/api/v1/integrations/azure/sync'),
+    onSettled: refresh,
+  });
+  const showHook = useMutation({
+    mutationFn: () =>
+      api<{ username: string; password: string }>(
+        'GET',
+        '/api/v1/integrations/azure/webhook-secret',
+      ),
+    onSuccess: setHook,
+  });
+
+  return (
+    <Card>
+      <Header
+        icon={<Workflow className="size-5" aria-hidden />}
+        title="Azure DevOps"
+        text="Tickets under the design team’s area paths sync into the Hub."
+        status={
+          <Status
+            configured={a.configured}
+            lastSyncAt={a.lastSyncAt}
+            lastError={a.lastError}
+            count={a.lastSyncCount}
+            unit="tickets"
+          />
+        }
+      />
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+      >
+        {a.lastError && <Alert>Last sync: {a.lastError}</Alert>}
+        {(save.error ?? test.error ?? sync.error) && (
+          <Alert>{errorText(save.error ?? test.error ?? sync.error)}</Alert>
+        )}
+        <Field label="Organization URL" hint="e.g. https://dev.azure.com/your-org">
+          {(id, d) => (
+            <Input
+              id={id}
+              aria-describedby={d}
+              required
+              disabled={!isAdmin}
+              value={orgUrl}
+              onChange={(e) => setOrgUrl(e.target.value)}
+              placeholder="https://dev.azure.com/…"
+            />
+          )}
+        </Field>
+        <Field label="Project">
+          {(id) => (
+            <Input
+              id={id}
+              required
+              disabled={!isAdmin}
+              value={project}
+              onChange={(e) => setProject(e.target.value)}
+            />
+          )}
+        </Field>
+        <Field
+          label="Design team area paths"
+          hint="One per line, e.g. Project\\Design. Sub-areas are included."
+        >
+          {(id, d) => (
+            <Textarea
+              id={id}
+              aria-describedby={d}
+              required
+              disabled={!isAdmin}
+              value={areas}
+              onChange={(e) => setAreas(e.target.value)}
+              className="min-h-20 font-mono text-xs"
+            />
+          )}
+        </Field>
+        <Field
+          label="Personal access token"
+          hint={
+            a.hasToken
+              ? 'A token is saved. Paste a new one only to replace it.'
+              : 'Needs “Work Items (Read)” scope.'
+          }
+        >
+          {(id, d) => (
+            <Input
+              id={id}
+              aria-describedby={d}
+              type="password"
+              autoComplete="off"
+              disabled={!isAdmin}
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder={a.hasToken ? '•••••••••••• (saved)' : 'Paste token'}
+            />
+          )}
+        </Field>
+        <ResultLine result={test.data} />
+        <ResultLine result={sync.data} />
+        <div className="flex flex-wrap gap-2 pt-1">
+          {isAdmin && (
+            <>
+              <Button type="submit" variant="primary" loading={save.isPending}>
+                Save
+              </Button>
+              <Button
+                onClick={() => test.mutate()}
+                loading={test.isPending}
+                disabled={!orgUrl || !project}
+              >
+                Test connection
+              </Button>
+            </>
+          )}
+          <Button onClick={() => sync.mutate()} loading={sync.isPending} disabled={!a.configured}>
+            <RefreshCw className="size-4" aria-hidden /> Sync now
+          </Button>
+        </div>
+      </form>
+      {a.configured && isAdmin && (
+        <div className="mt-6 border-t border-line pt-5">
+          <h3 className="flex items-center gap-2 text-sm font-semibold">
+            <KeyRound className="size-4" aria-hidden /> Live updates (optional)
+          </h3>
+          <p className="mt-1 text-xs text-text-muted">
+            In Azure DevOps → Project settings → Service hooks, add a <b>Web Hooks</b> subscription
+            for “Work item updated” and “Work item created” with this URL and basic authentication.
+          </p>
+          <CopyRow label="URL" value={a.webhookUrl} />
+          {hook ? (
+            <>
+              <CopyRow label="Username" value={hook.username} />
+              <CopyRow label="Password" value={hook.password} />
+            </>
+          ) : (
+            <Button
+              size="sm"
+              className="mt-2"
+              onClick={() => showHook.mutate()}
+              loading={showHook.isPending}
+            >
+              Show username & password
+            </Button>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function CopyRow({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="mt-2 flex items-center gap-2">
+      <span className="w-20 text-xs text-text-faint">{label}</span>
+      <code className="flex-1 truncate rounded-lg bg-black/20 px-2 py-1.5 font-mono text-xs">
+        {value}
+      </code>
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-label={`Copy ${label}`}
+        onClick={() => {
+          void (navigator.clipboard as Clipboard | undefined)?.writeText(value).then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          });
+        }}
+      >
+        {copied ? (
+          <CheckCircle2 className="size-3.5 text-success" />
+        ) : (
+          <Copy className="size-3.5" />
+        )}
+      </Button>
+    </div>
+  );
+}
+
+function FigmaCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) {
+  const f = data.figma;
+  const refresh = useRefresh();
+  const [teams, setTeams] = useState(f.teamIds.join(', '));
+  const [token, setToken] = useState('');
+  const teamIds = () =>
+    teams
+      .split(/[\s,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  const save = useMutation({
+    mutationFn: () =>
+      api('PUT', '/api/v1/integrations/figma', {
+        teamIds: teamIds(),
+        ...(token.trim() ? { token: token.trim() } : {}),
+      }),
+    onSuccess: () => {
+      setToken('');
+      refresh();
+    },
+  });
+  const test = useMutation({
+    mutationFn: () =>
+      api<TestResult>(
+        'POST',
+        '/api/v1/integrations/figma/test',
+        token.trim() ? { token: token.trim() } : {},
+      ),
+  });
+  const sync = useMutation({
+    mutationFn: () => api<TestResult>('POST', '/api/v1/integrations/figma/sync'),
+    onSettled: refresh,
+  });
+  return (
+    <Card>
+      <Header
+        icon={<FigmaIcon className="size-5" aria-hidden />}
+        title="Figma"
+        text="Index the team’s files, pages and frames so search can find them."
+        status={
+          <Status
+            configured={f.configured}
+            lastSyncAt={f.lastSyncAt}
+            lastError={f.lastError}
+            count={f.fileCount}
+            unit="files"
+          />
+        }
+      />
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+      >
+        {f.lastError && <Alert>Last sync: {f.lastError}</Alert>}
+        {(save.error ?? test.error ?? sync.error) && (
+          <Alert>{errorText(save.error ?? test.error ?? sync.error)}</Alert>
+        )}
+        <Field
+          label="Team ids"
+          hint="The number in figma.com/files/team/<id>/… Separate several with commas."
+        >
+          {(id, d) => (
+            <Input
+              id={id}
+              aria-describedby={d}
+              required
+              disabled={!isAdmin}
+              value={teams}
+              onChange={(e) => setTeams(e.target.value)}
+            />
+          )}
+        </Field>
+        <Field
+          label="Personal access token"
+          hint={
+            f.hasToken
+              ? 'A token is saved. Paste a new one only to replace it.'
+              : 'Figma → Settings → Security → Personal access tokens (file read).'
+          }
+        >
+          {(id, d) => (
+            <Input
+              id={id}
+              aria-describedby={d}
+              type="password"
+              autoComplete="off"
+              disabled={!isAdmin}
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder={f.hasToken ? '•••••••••••• (saved)' : 'Paste token'}
+            />
+          )}
+        </Field>
+        <ResultLine result={test.data} />
+        <ResultLine result={sync.data} />
+        <div className="flex flex-wrap gap-2 pt-1">
+          {isAdmin && (
+            <>
+              <Button type="submit" variant="primary" loading={save.isPending}>
+                Save
+              </Button>
+              <Button
+                onClick={() => test.mutate()}
+                loading={test.isPending}
+                disabled={!f.hasToken && !token}
+              >
+                Test connection
+              </Button>
+            </>
+          )}
+          <Button onClick={() => sync.mutate()} loading={sync.isPending} disabled={!f.configured}>
+            <RefreshCw className="size-4" aria-hidden /> Sync now
+          </Button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+function AppsCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) {
+  const refresh = useRefresh();
+  const [studio, setStudio] = useState(data.apps.aiStudioUrl ?? '');
+  const [pixel, setPixel] = useState(data.apps.pixelUrl ?? '');
+  const save = useMutation({
+    mutationFn: () =>
+      api('PUT', '/api/v1/integrations/apps', {
+        aiStudioUrl: studio.trim() || null,
+        pixelUrl: pixel.trim() || null,
+      }),
+    onSuccess: refresh,
+  });
+  return (
+    <Card>
+      <Header
+        icon={<Link2 className="size-5" aria-hidden />}
+        title="App links"
+        text="Where the launcher sends people. Each app keeps its own sign-in and data."
+        status={null}
+      />
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+      >
+        {save.error && <Alert>{errorText(save.error)}</Alert>}
+        {save.isSuccess && <Alert tone="success">Saved.</Alert>}
+        <Field label="CORE AI Studio">
+          {(id) => (
+            <Input
+              id={id}
+              type="url"
+              disabled={!isAdmin}
+              value={studio}
+              onChange={(e) => setStudio(e.target.value)}
+              placeholder="https://…"
+            />
+          )}
+        </Field>
+        <Field label="Core Pixel">
+          {(id) => (
+            <Input
+              id={id}
+              type="url"
+              disabled={!isAdmin}
+              value={pixel}
+              onChange={(e) => setPixel(e.target.value)}
+              placeholder="https://…"
+            />
+          )}
+        </Field>
+        {isAdmin && (
+          <Button type="submit" variant="primary" loading={save.isPending}>
+            Save links
+          </Button>
+        )}
+      </form>
+    </Card>
+  );
+}

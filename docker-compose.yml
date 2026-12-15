@@ -1,0 +1,56 @@
+# Local stack: PostgreSQL, migration job, API and web on http://localhost:8095 (test sign-in, no Supabase needed).
+# First run: ./scripts/init-local-env.sh   then: docker compose up -d --build --wait
+name: core-design-hub-local
+
+services:
+  postgres:
+    image: postgres:17.6-alpine
+    environment:
+      POSTGRES_DB: hub
+      POSTGRES_USER: hub_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./scripts/init-local-env.sh}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    ports: ['127.0.0.1:5442:5432']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U hub_owner -d hub']
+      interval: 3s
+      retries: 30
+
+  migrate:
+    build: { context: ., dockerfile: infrastructure/docker/api.Dockerfile }
+    image: core-design-hub/api:local
+    command: ['node', 'dist/migrate.js']
+    environment:
+      MIGRATION_DATABASE_URL: postgres://hub_owner:${POSTGRES_PASSWORD}@postgres:5432/hub
+      HUB_APP_DB_PASSWORD: ${HUB_APP_DB_PASSWORD}
+    depends_on: { postgres: { condition: service_healthy } }
+    restart: 'no'
+
+  api:
+    image: core-design-hub/api:local
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgres://hub_app:${HUB_APP_DB_PASSWORD}@postgres:5432/hub
+      APP_ORIGIN: http://localhost:8095
+      AUTH_MODE: ${AUTH_MODE:-dev}
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:-}
+      AUTH_ALLOWED_EMAILS: ${AUTH_ALLOWED_EMAILS:-}
+      AUTH_ALLOWED_EMAIL_DOMAINS: ${AUTH_ALLOWED_EMAIL_DOMAINS:-}
+      BOOTSTRAP_ADMIN_EMAILS: ${BOOTSTRAP_ADMIN_EMAILS:-admin@example.com}
+      HUB_ENCRYPTION_KEY: ${HUB_ENCRYPTION_KEY}
+    volumes: [uploads:/data/uploads]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+  web:
+    build: { context: ., dockerfile: infrastructure/docker/web.Dockerfile }
+    image: core-design-hub/web:local
+    environment:
+      API_UPSTREAM: http://api:3100
+      SUPABASE_ORIGIN: ${SUPABASE_URL:-}
+    ports: ['127.0.0.1:8095:8080']
+    depends_on: { api: { condition: service_healthy } }
+
+volumes:
+  pgdata:
+  uploads:

@@ -1,0 +1,76 @@
+# Production stack on the server (/opt/core-design-hub). Images are shipped with `docker save | docker load`.
+# Only the web container joins the shared `edge` network; Caddy there terminates HTTPS on port 9445.
+name: core-design-hub
+
+services:
+  postgres:
+    image: postgres:17.6-alpine
+    container_name: core-design-hub-postgres
+    environment:
+      POSTGRES_DB: hub
+      POSTGRES_USER: hub_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U hub_owner -d hub']
+      interval: 5s
+      retries: 30
+    logging: &logging
+      driver: json-file
+      options: { max-size: 10m, max-file: '3' }
+
+  migrate:
+    image: core-design-hub/api:${HUB_TAG:?}
+    command: ['node', 'dist/migrate.js']
+    environment:
+      MIGRATION_DATABASE_URL: postgres://hub_owner:${POSTGRES_PASSWORD}@postgres:5432/hub
+      HUB_APP_DB_PASSWORD: ${HUB_APP_DB_PASSWORD:?}
+    depends_on: { postgres: { condition: service_healthy } }
+    restart: 'no'
+    logging: *logging
+
+  api:
+    image: core-design-hub/api:${HUB_TAG}
+    container_name: core-design-hub-api
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://hub_app:${HUB_APP_DB_PASSWORD}@postgres:5432/hub
+      APP_ORIGIN: ${APP_ORIGIN:?}
+      AUTH_MODE: supabase
+      SUPABASE_URL: ${SUPABASE_URL:?}
+      SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:?}
+      AUTH_ALLOWED_EMAILS: ${AUTH_ALLOWED_EMAILS:-}
+      AUTH_ALLOWED_EMAIL_DOMAINS: ${AUTH_ALLOWED_EMAIL_DOMAINS:-}
+      BOOTSTRAP_ADMIN_EMAILS: ${BOOTSTRAP_ADMIN_EMAILS:-}
+      HUB_ENCRYPTION_KEY: ${HUB_ENCRYPTION_KEY:?}
+      ORG_NAME: ${ORG_NAME:-CORE Design}
+    volumes: [uploads:/data/uploads]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+    logging: *logging
+
+  web:
+    image: core-design-hub/web:${HUB_TAG}
+    container_name: core-design-hub-web
+    environment:
+      API_UPSTREAM: http://api:3100
+      SUPABASE_ORIGIN: ${SUPABASE_URL}
+    networks: [default, edge]
+    depends_on: { api: { condition: service_healthy } }
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    logging: *logging
+
+volumes:
+  pgdata:
+  uploads:
+
+networks:
+  edge:
+    name: ${EDGE_NETWORK:-edge}
+    external: true

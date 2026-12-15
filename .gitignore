@@ -1,0 +1,14 @@
+node_modules
+dist
+coverage
+.env
+.env.*
+!.env.example
+*.local
+scripts/deploy/deploy.env
+scripts/deploy/.build-meta.json
+data/
+test-results
+playwright-report
+.DS_Store
+scripts/deploy/.build-tag
