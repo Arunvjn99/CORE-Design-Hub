@@ -25,6 +25,7 @@ const PREFERENCE = [
   /^meta-llama\/llama-4-scout/,
   /^llama-3\.1-8b/,
 ];
+const REASONING = /gpt-oss|qwen3|deepseek-r1|kimi/i;
 const NOT_CHAT = /whisper|guard|safeguard|orpheus|tts|playai|distil|embed|allam|compound/i;
 
 /** Picks the best chat model from the ones the key can use. */
@@ -96,7 +97,14 @@ export async function groqChat(
       redirect: 'error',
       signal: AbortSignal.timeout(30_000),
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ model, messages, temperature: 0.2, max_tokens: maxTokens }),
+      body: JSON.stringify({
+        model,
+        messages,
+        temperature: 0.2,
+        // Reasoning models think before answering: a tiny limit leaves an empty reply.
+        max_tokens: REASONING.test(model) ? Math.max(maxTokens, 400) : maxTokens,
+        ...(/gpt-oss/.test(model) ? { reasoning_effort: 'low' } : {}),
+      }),
     });
   } catch {
     throw new GroqError('Could not reach Groq. Try again in a moment.');

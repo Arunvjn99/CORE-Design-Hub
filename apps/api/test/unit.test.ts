@@ -491,6 +491,20 @@ describe('figma sources', () => {
   });
 });
 
+describe('groq reasoning models', () => {
+  it('never sends a tiny reply limit to a reasoning model', async () => {
+    const { groqChat } = await import('../src/integrations/groq');
+    let sent: Record<string, unknown> = {};
+    const fetchFn = async (_url: string, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return json({ choices: [{ message: { content: 'OK' } }] });
+    };
+    await groqChat('gsk_x', 'openai/gpt-oss-120b', [{ role: 'user', content: 'hi' }], fetchFn, 5);
+    expect(sent['max_tokens']).toBe(400);
+    expect(sent['reasoning_effort']).toBe('low');
+  });
+});
+
 describe('groq model auto-pick', () => {
   it('picks the best chat model and skips speech/guard models', async () => {
     const { pickGroqModel } = await import('../src/integrations/groq');
