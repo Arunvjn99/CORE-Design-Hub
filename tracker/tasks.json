@@ -256,8 +256,8 @@
       "H10-8",
       "D2",
       "SSO",
-      "Hub opens CORE AI Studio / Core Pixel already signed in (Hub side done; each app needs a small receiver)",
-      "In progress"
+      "Hub opens CORE AI Studio and Core Pixel already signed in (receivers deployed in both apps)",
+      "Done"
     ]
   ],
   "tests": [
@@ -434,6 +434,12 @@
       "Analytics",
       "Analytics loads; odd periods refused; only admin syncs; source SQL read-only; reader role cannot read other tables or write",
       "Pass"
+    ],
+    [
+      "HT-30",
+      "SSO",
+      "Both apps serve the hub_sso receiver (live bundles checked); AI Studio receiver unit tests (3) + smoke test pass; all three apps answer 200",
+      "Pass"
     ]
   ],
   "checklist": [
@@ -524,6 +530,12 @@
       "2026-12-15",
       "Build",
       "Phase 2: leave/WFH + advice, comments & private notes, member management, Groq AI, app analytics, SSO hand-off (Hub side). 41 unit + 62 end-to-end checks pass.",
+      "Done"
+    ],
+    [
+      "2026-12-15",
+      "Deploy",
+      "Analytics connected (read-only roles in AI Studio and Core Pixel DBs). SSO receivers live in AI Studio (from 6bc8132, PR #10) and Core Pixel (PR #1).",
       "Done"
     ]
   ],
