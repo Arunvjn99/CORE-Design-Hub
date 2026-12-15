@@ -202,6 +202,62 @@
       "Ops",
       "Nightly database backup + restore test for the Hub",
       "Planned"
+    ],
+    [
+      "H10-1",
+      "D2",
+      "Leave",
+      "Work from home as its own type (counts as available); team calendar shows WFH",
+      "Done"
+    ],
+    [
+      "H10-2",
+      "D2",
+      "Leave",
+      "“Can I take leave?” advice: teammates away per day, my tasks due, verdict, calmer dates suggestion",
+      "Done"
+    ],
+    [
+      "H10-3",
+      "D2",
+      "Tasks",
+      "Comments (shared) and My notes (private, enforced by row-level security); edit/delete own; admins remove comments",
+      "Done"
+    ],
+    [
+      "H10-4",
+      "D2",
+      "Team",
+      "Member management: add, edit name/title/role/skills, invited/active/off status, turn off, remove unused invites, suggestions from other apps",
+      "Done"
+    ],
+    [
+      "H10-5",
+      "D2",
+      "Auth",
+      "Members added on the Team page can sign in with their existing CORE (Supabase) account",
+      "Done"
+    ],
+    [
+      "H10-6",
+      "D2",
+      "AI",
+      "Groq key in Settings (admin only, encrypted); AI task summary; Ask AI on Search (data treated as untrusted)",
+      "Done"
+    ],
+    [
+      "H10-7",
+      "D2",
+      "Analytics",
+      "Read-only sync from CORE AI Studio and Core Pixel (every 30 min): designs, AI runs, tokens, cost per person and app; Analytics page with top contributors",
+      "Done"
+    ],
+    [
+      "H10-8",
+      "D2",
+      "SSO",
+      "Hub opens CORE AI Studio / Core Pixel already signed in (Hub side done; each app needs a small receiver)",
+      "In progress"
     ]
   ],
   "tests": [
@@ -348,6 +404,36 @@
       "Azure",
       "Wrong project + board link pasted as area path → project CORE 2.0, team UX Team; team area paths read from Azure; not-found names the project/team",
       "Pass"
+    ],
+    [
+      "HT-25",
+      "Tasks",
+      "Private note visible to author only, not even to an admin; only author edits; admin removes shared comment",
+      "Pass"
+    ],
+    [
+      "HT-26",
+      "Leave",
+      "WFH counts as available in advice; advice verdict + reversed dates refused",
+      "Pass"
+    ],
+    [
+      "HT-27",
+      "Team",
+      "Member cannot add; admin adds/edits; duplicate 409; history-protected remove 409; unused invite removed; added member signs in",
+      "Pass"
+    ],
+    [
+      "HT-28",
+      "AI",
+      "AI off until key saved; member cannot set key; key never returned; key removable; Groq client + injection guard unit tests",
+      "Pass"
+    ],
+    [
+      "HT-29",
+      "Analytics",
+      "Analytics loads; odd periods refused; only admin syncs; source SQL read-only; reader role cannot read other tables or write",
+      "Pass"
     ]
   ],
   "checklist": [
@@ -433,6 +519,12 @@
       "Fix",
       "Azure settings: accept the team board link, auto-detect project/team and area paths, plainer errors. Deployed.",
       "Done"
+    ],
+    [
+      "2026-12-15",
+      "Build",
+      "Phase 2: leave/WFH + advice, comments & private notes, member management, Groq AI, app analytics, SSO hand-off (Hub side). 41 unit + 62 end-to-end checks pass.",
+      "Done"
     ]
   ],
   "runs": [
@@ -496,6 +588,14 @@
       "Claude",
       "Hub now reads the board link and the team's area paths; owner re-saves Settings",
       "Fixed"
+    ],
+    [
+      "HI-04",
+      "Core Pixel does not record who made each AI call",
+      "usage_events.user_id is empty, so Pixel usage can’t be credited to a person.",
+      "Claude",
+      "Shown as “Not recorded”; fix needs a small change in Core Pixel to save the user id",
+      "Open"
     ]
   ]
 }

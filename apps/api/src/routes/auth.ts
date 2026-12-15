@@ -81,6 +81,18 @@ async function startSession(
   return withOrg(deps.db, orgId, async (t) => {
     const [found] = await t.select().from(users).where(eq(users.email, identity.email)).limit(1);
     let user = found;
+    if (!user && !identity.allowedByConfig)
+      throw new ApiError(
+        403,
+        'EMAIL_NOT_ALLOWED',
+        'You are not in the Hub team yet. Ask an admin or your design head to add you on the Team page.',
+      );
+    if (
+      user?.externalId &&
+      user.externalId !== identity.externalId &&
+      !user.externalId.startsWith('dev:')
+    )
+      throw forbidden('This email belongs to another sign-in account. Ask an admin.');
     if (!user) {
       const role: Role = deps.config.BOOTSTRAP_ADMIN_EMAILS.includes(identity.email)
         ? 'admin'
@@ -215,6 +227,7 @@ export function authRoutes(deps: AppDeps) {
     if (!body.success) throw badRequest('Enter a name and email.');
     const { token, auth } = await startSession(deps, {
       externalId: `dev:${body.data.email}`,
+      allowedByConfig: true,
       email: body.data.email.toLowerCase(),
       name: body.data.name,
     });

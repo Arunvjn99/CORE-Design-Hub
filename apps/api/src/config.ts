@@ -27,6 +27,11 @@ const envSchema = z
     HUB_ENCRYPTION_KEY: z.string().min(40),
     STORAGE_DIR: z.string().default('./data/uploads'),
     ORG_NAME: z.string().default('CORE Design'),
+    /** Read-only connections to the other apps' databases, for analytics (optional). */
+    ANALYTICS_AI_STUDIO_DATABASE_URL: z.string().startsWith('postgres').optional(),
+    ANALYTICS_PIXEL_DATABASE_URL: z.string().startsWith('postgres').optional(),
+    /** Minutes between automatic syncs (Azure and analytics). 0 turns them off. */
+    SYNC_EVERY_MINUTES: z.coerce.number().int().min(0).max(1440).default(30),
     LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   })
   .superRefine((env, ctx) => {

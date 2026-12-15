@@ -1,4 +1,4 @@
-import { type HeadDashboard, type MyWork, daysBetween } from '@hub/contracts';
+import { type HeadDashboard, type MyWork, daysBetween, isAway } from '@hub/contracts';
 import { and, asc, eq, gte, isNotNull, lte, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { type AppDeps, type AppEnv, requireAuth, requireRole, tx } from '../context';
@@ -50,7 +50,7 @@ export function dashboardRoutes(deps: AppDeps) {
           ),
         );
       const week = await listLeave(t, monday, friday);
-      const approved = week.filter((l) => l.status === 'approved');
+      const approved = week.filter((l) => l.status === 'approved' && isAway(l.kind));
       const awayToday = new Set(
         approved.filter((l) => l.startDate <= today && l.endDate >= today).map((l) => l.user.id),
       );

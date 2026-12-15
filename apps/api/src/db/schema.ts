@@ -7,7 +7,9 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -88,6 +90,9 @@ export const integrationSettings = pgTable('integration_settings', {
   figmaLastError: text('figma_last_error'),
   aiStudioUrl: text('ai_studio_url'),
   pixelUrl: text('pixel_url'),
+  groqKeyEnc: text('groq_key_enc'),
+  groqModel: text('groq_model'),
+  analyticsStatus: jsonb('analytics_status').$type<AnalyticsStatus>().notNull().default({}),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 });
 
@@ -145,11 +150,16 @@ export const ticketNotes = pgTable(
     kind: text('kind').notNull(),
     body: text('body').notNull(),
     remindOn: date('remind_on', { mode: 'string' }),
+    private: boolean('private').notNull().default(false),
+    editedAt: ts('edited_at'),
     createdAt: ts('created_at').notNull().defaultNow(),
   },
   (t) => [
     index('ticket_notes_ticket').on(t.ticketId),
-    check('ticket_notes_kind_check', sql`${t.kind} in ('note','follow_up','state_change')`),
+    check(
+      'ticket_notes_kind_check',
+      sql`${t.kind} in ('comment','note','follow_up','state_change')`,
+    ),
   ],
 );
 
@@ -197,7 +207,7 @@ export const leaves = pgTable(
   },
   (t) => [
     index('leaves_org_dates').on(t.orgId, t.startDate, t.endDate),
-    check('leaves_kind_check', sql`${t.kind} in ('annual','sick','comp_off','other')`),
+    check('leaves_kind_check', sql`${t.kind} in ('annual','sick','comp_off','wfh','other')`),
     check('leaves_status_check', sql`${t.status} in ('pending','approved','rejected','cancelled')`),
     check('leaves_dates_check', sql`${t.endDate} >= ${t.startDate}`),
   ],
@@ -239,4 +249,30 @@ export const auditLog = pgTable(
     createdAt: ts('created_at').notNull().defaultNow(),
   },
   (t) => [index('audit_org_created').on(t.orgId, t.createdAt)],
+);
+
+export type AnalyticsSourceStatus = { at: string; rows: number; error: string | null };
+export type AnalyticsStatus = Partial<Record<'ai_studio' | 'pixel', AnalyticsSourceStatus>>;
+
+/** Per person, per app, per day: designs, AI runs, tokens and cost (synced from the other apps). */
+export const appUsageDaily = pgTable(
+  'app_usage_daily',
+  {
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => orgs.id),
+    app: text('app').notNull(),
+    email: text('email').notNull(),
+    day: date('day', { mode: 'string' }).notNull(),
+    designs: integer('designs').notNull().default(0),
+    runs: integer('runs').notNull().default(0),
+    inputTokens: bigint('input_tokens', { mode: 'number' }).notNull().default(0),
+    outputTokens: bigint('output_tokens', { mode: 'number' }).notNull().default(0),
+    costUsd: numeric('cost_usd', { precision: 12, scale: 4 }).notNull().default('0'),
+    syncedAt: ts('synced_at').notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'app_usage_daily_pk', columns: [t.orgId, t.app, t.email, t.day] }),
+    check('app_usage_daily_app_check', sql`${t.app} in ('ai_studio','pixel')`),
+  ],
 );

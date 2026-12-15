@@ -1,10 +1,14 @@
 import type {
+  AiAnswer,
+  Analytics,
   AuditEntry,
   AuthConfig,
   HeadDashboard,
   Integrations,
   Leave,
+  LeaveAdvice,
   Member,
+  MemberSuggestion,
   MyWork,
   SearchResult,
   Session,
@@ -26,7 +30,36 @@ export const keys = {
   integrations: ['integrations'] as const,
   search: (q: string) => ['search', q] as const,
   audit: ['audit'] as const,
+  advice: (from: string, to: string) => ['leave', 'advice', from, to] as const,
+  analytics: (days: number) => ['analytics', days] as const,
+  suggestions: ['people', 'suggestions'] as const,
 };
+
+export const useLeaveAdvice = (from: string, to: string, enabled: boolean) =>
+  useQuery({
+    queryKey: keys.advice(from, to),
+    queryFn: () =>
+      get<LeaveAdvice>(
+        `/api/v1/leave/advice?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+      ),
+    enabled: enabled && Boolean(from && to) && to >= from,
+    staleTime: 30_000,
+  });
+
+export const useAnalytics = (days: number) =>
+  useQuery({
+    queryKey: keys.analytics(days),
+    queryFn: () => get<Analytics>(`/api/v1/analytics?days=${String(days)}`),
+  });
+
+export const useMemberSuggestions = (enabled: boolean) =>
+  useQuery({
+    queryKey: keys.suggestions,
+    queryFn: () => get<MemberSuggestion[]>('/api/v1/people/suggestions'),
+    enabled,
+  });
+
+export const askHub = (question: string) => api<AiAnswer>('POST', '/api/v1/ai/ask', { question });
 
 export const useAuthConfig = () =>
   useQuery({

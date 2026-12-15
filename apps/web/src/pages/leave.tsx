@@ -1,6 +1,6 @@
-import { canManageTeam, type Leave, type Session } from '@hub/contracts';
+import { canManageTeam, isAway, type Leave, type LeaveAdvice, type Session } from '@hub/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, House, Lightbulb, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import {
   Alert,
@@ -20,12 +20,13 @@ import {
 } from '../components/ui';
 import { api, errorText } from '../lib/api';
 import { addDays, shortDate, todayIso } from '../lib/format';
-import { useLeave } from '../lib/queries';
+import { useLeave, useLeaveAdvice } from '../lib/queries';
 
 const KIND_LABEL: Record<Leave['kind'], string> = {
   annual: 'Annual',
   sick: 'Sick',
   comp_off: 'Comp-off',
+  wfh: 'Work from home',
   other: 'Other',
 };
 const STATUS_TONE = {
@@ -48,7 +49,7 @@ export function LeavePage({ session }: { session: Session }) {
   const queryClient = useQueryClient();
   const manager = canManageTeam(session.user.role);
   const [month, setMonth] = useState(monthStart(todayIso()));
-  const [requesting, setRequesting] = useState(false);
+  const [requesting, setRequesting] = useState<Leave['kind'] | null>(null);
   // Grid: Monday before the 1st through 6 weeks.
   const first = new Date(`${month}T00:00:00`);
   const gridStart = addDays(month, -((first.getDay() + 6) % 7));
@@ -81,11 +82,16 @@ export function LeavePage({ session }: { session: Session }) {
     <div className="fade-in">
       <PageHeader
         title="Leave & availability"
-        subtitle="Who is away, and when"
+        subtitle="Who is away or working from home, and when"
         actions={
-          <Button variant="primary" onClick={() => setRequesting(true)}>
-            <Plus className="size-4" aria-hidden /> Request leave
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => setRequesting('wfh')}>
+              <House className="size-4" aria-hidden /> Work from home
+            </Button>
+            <Button variant="primary" onClick={() => setRequesting('annual')}>
+              <Plus className="size-4" aria-hidden /> Request leave
+            </Button>
+          </div>
         }
       />
       {(decide.error ?? cancel.error) && (
@@ -144,7 +150,7 @@ export function LeavePage({ session }: { session: Session }) {
                   <div
                     key={day}
                     role="gridcell"
-                    aria-label={`${shortDate(day)}: ${away.length ? away.map((l) => l.user.name).join(', ') : 'everyone in'}`}
+                    aria-label={`${shortDate(day)}: ${away.length ? away.map((l) => `${l.user.name} (${KIND_LABEL[l.kind]})`).join(', ') : 'everyone in'}`}
                     className={cx(
                       'min-h-20 rounded-xl border border-line p-1.5 text-xs',
                       !inMonth && 'opacity-35',
@@ -166,12 +172,17 @@ export function LeavePage({ session }: { session: Session }) {
                           key={l.id}
                           className={cx(
                             'truncate rounded-md px-1 py-0.5 text-[10px]',
-                            l.status === 'pending'
-                              ? 'border border-dashed border-warning/50 text-warning'
-                              : 'bg-accent/20 text-text',
+                            !isAway(l.kind)
+                              ? 'bg-cyan-500/15 text-cyan-200 light:text-cyan-800'
+                              : l.status === 'pending'
+                                ? 'border border-dashed border-warning/50 text-warning'
+                                : 'bg-accent/20 text-text',
                           )}
                           title={`${l.user.name} · ${KIND_LABEL[l.kind]}${l.status === 'pending' ? ' (pending)' : ''}`}
                         >
+                          {!isAway(l.kind) && (
+                            <House className="mr-0.5 inline size-2.5" aria-hidden />
+                          )}
                           {l.user.name.split(' ')[0]}
                         </div>
                       ))}
@@ -190,6 +201,9 @@ export function LeavePage({ session }: { session: Session }) {
             </span>
             <span className="flex items-center gap-1.5">
               <span className="size-2.5 rounded border border-dashed border-warning" /> Pending
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="size-2.5 rounded bg-cyan-500/40" /> Work from home
             </span>
           </p>
         </Card>
@@ -267,24 +281,103 @@ export function LeavePage({ session }: { session: Session }) {
           </Card>
         </div>
       </div>
-      <RequestLeave open={requesting} onClose={() => setRequesting(false)} onDone={refresh} />
+      <RequestLeave
+        key={requesting ?? 'closed'}
+        initialKind={requesting ?? 'annual'}
+        open={requesting !== null}
+        onClose={() => setRequesting(null)}
+        onDone={refresh}
+      />
+    </div>
+  );
+}
+
+const VERDICT = {
+  good: { tone: 'success', label: 'Good time' },
+  caution: { tone: 'warning', label: 'Plan ahead' },
+  avoid: { tone: 'danger', label: 'Not a good time' },
+} as const;
+
+/** "Can I take leave?" — who else is away, my tasks due, and a calmer window. */
+export function LeaveAdviceCard({
+  advice,
+  onUse,
+}: {
+  advice: LeaveAdvice;
+  onUse?: (from: string, to: string) => void;
+}) {
+  const v = VERDICT[advice.verdict];
+  const busy = advice.days.filter((d) => d.away.length > 0 || d.wfh.length > 0);
+  return (
+    <div className="glass space-y-2 !rounded-xl p-3" aria-live="polite">
+      <div className="flex items-center gap-2">
+        <Lightbulb className="size-4 text-warning" aria-hidden />
+        <span className="flex-1 text-sm font-medium">{advice.headline}</span>
+        <Badge tone={v.tone}>{v.label}</Badge>
+      </div>
+      <ul className="list-disc space-y-1 pl-5 text-xs text-text-muted">
+        {advice.reasons.map((r) => (
+          <li key={r}>{r}</li>
+        ))}
+      </ul>
+      {busy.length > 0 && (
+        <ul className="space-y-0.5 text-[11px] text-text-faint">
+          {busy.slice(0, 6).map((d) => (
+            <li key={d.date}>
+              {shortDate(d.date)}:{' '}
+              {[...d.away.map((u) => u.name), ...d.wfh.map((u) => `${u.name} (home)`)].join(', ')}
+            </li>
+          ))}
+        </ul>
+      )}
+      {advice.dueTickets.length > 0 && (
+        <ul className="space-y-0.5 text-[11px] text-warning">
+          {advice.dueTickets.map((t) => (
+            <li key={t.id}>
+              Due {shortDate(t.dueDate)}: {t.title}
+            </li>
+          ))}
+        </ul>
+      )}
+      {advice.alternative && (
+        <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+          <span className="text-text-muted">
+            Calmer: {shortDate(advice.alternative.startDate)} –{' '}
+            {shortDate(advice.alternative.endDate)}
+          </span>
+          {onUse && (
+            <Button
+              size="sm"
+              onClick={() => {
+                if (advice.alternative)
+                  onUse(advice.alternative.startDate, advice.alternative.endDate);
+              }}
+            >
+              Use these dates
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
 function RequestLeave({
   open,
+  initialKind,
   onClose,
   onDone,
 }: {
   open: boolean;
+  initialKind: Leave['kind'];
   onClose: () => void;
   onDone: () => void;
 }) {
-  const [kind, setKind] = useState<Leave['kind']>('annual');
+  const [kind, setKind] = useState<Leave['kind']>(initialKind);
   const [startDate, setStart] = useState(todayIso());
   const [endDate, setEnd] = useState(todayIso());
   const [note, setNote] = useState('');
+  const advice = useLeaveAdvice(startDate, endDate, open && isAway(kind));
   const create = useMutation({
     mutationFn: () =>
       api('POST', '/api/v1/leave', { kind, startDate, endDate, ...(note.trim() ? { note } : {}) }),
@@ -295,7 +388,11 @@ function RequestLeave({
     },
   });
   return (
-    <Dialog open={open} onClose={onClose} title="Request leave">
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={kind === 'wfh' ? 'Work from home' : 'Request leave'}
+    >
       <form
         className="space-y-4"
         onSubmit={(e) => {
@@ -343,6 +440,18 @@ function RequestLeave({
             )}
           </Field>
         </div>
+        {isAway(kind) && advice.data && (
+          <LeaveAdviceCard
+            advice={advice.data}
+            onUse={(from, to) => {
+              setStart(from);
+              setEnd(to);
+            }}
+          />
+        )}
+        {isAway(kind) && advice.isFetching && !advice.data && (
+          <p className="text-xs text-text-faint">Checking who else is away…</p>
+        )}
         <Field label="Note (optional)">
           {(id) => (
             <Textarea

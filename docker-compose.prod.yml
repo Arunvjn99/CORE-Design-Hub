@@ -45,6 +45,9 @@ services:
       BOOTSTRAP_ADMIN_EMAILS: ${BOOTSTRAP_ADMIN_EMAILS:-}
       HUB_ENCRYPTION_KEY: ${HUB_ENCRYPTION_KEY:?}
       ORG_NAME: ${ORG_NAME:-CORE Design}
+      # Read-only analytics from CORE AI Studio and Core Pixel (scripts/deploy/setup-analytics.sh).
+      ANALYTICS_AI_STUDIO_DATABASE_URL: ${ANALYTICS_AI_STUDIO_DATABASE_URL:-}
+      ANALYTICS_PIXEL_DATABASE_URL: ${ANALYTICS_PIXEL_DATABASE_URL:-}
     volumes: [uploads:/data/uploads]
     depends_on: { migrate: { condition: service_completed_successfully } }
     restart: unless-stopped

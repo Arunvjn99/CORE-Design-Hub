@@ -5,6 +5,7 @@ import {
   type HubState,
   type Session,
   type Ticket,
+  type TicketDetail,
 } from '@hub/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -12,7 +13,9 @@ import {
   ArrowUpRight,
   CalendarClock,
   FileText,
+  Lock,
   Paperclip,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -133,9 +136,6 @@ export function TicketDrawer({
   const people = usePeople();
   const refresh = useTicketRefresh();
   const fileRef = useRef<HTMLInputElement>(null);
-  const [noteKind, setNoteKind] = useState<'note' | 'follow_up'>('note');
-  const [note, setNote] = useState('');
-  const [remindOn, setRemindOn] = useState('');
   const [figma, setFigma] = useState<string | null>(null);
   const manager = canManageTeam(session.user.role);
 
@@ -145,19 +145,6 @@ export function TicketDrawer({
     onSuccess: () => {
       refresh(id ?? undefined);
       setFigma(null);
-    },
-  });
-  const addNote = useMutation({
-    mutationFn: () =>
-      api('POST', `/api/v1/tickets/${id ?? ''}/notes`, {
-        kind: noteKind,
-        body: note,
-        remindOn: noteKind === 'follow_up' && remindOn ? remindOn : null,
-      }),
-    onSuccess: () => {
-      setNote('');
-      setRemindOn('');
-      refresh(id ?? undefined);
     },
   });
   const upload = useMutation({
@@ -175,12 +162,7 @@ export function TicketDrawer({
 
   const t = ticket.data;
   const canEdit = Boolean(t && (manager || !t.assignee || t.assignee.id === session.user.id));
-  const error = update.error ?? addNote.error ?? upload.error ?? removeFile.error;
-
-  function submitNote(e: FormEvent) {
-    e.preventDefault();
-    if (note.trim()) addNote.mutate();
-  }
+  const error = update.error ?? upload.error ?? removeFile.error;
 
   return (
     <Drawer open={Boolean(id)} onClose={onClose} title={t ? t.title : 'Ticket'}>
@@ -188,6 +170,7 @@ export function TicketDrawer({
       {ticket.isError && <Alert>{errorText(ticket.error)}</Alert>}
       {t && (
         <div className="space-y-6">
+          <AiSummary ticketId={t.id} />
           <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
             <StateBadge state={t.hubState} />
             <DueBadge ticket={t} />
@@ -390,87 +373,7 @@ export function TicketDrawer({
             </p>
           </div>
 
-          <div>
-            <h3 className="mb-2 text-xs font-semibold tracking-wide text-text-muted uppercase">
-              Notes & follow-ups
-            </h3>
-            <form onSubmit={submitNote} className="glass space-y-2 !rounded-xl p-3">
-              <div className="flex gap-1" role="radiogroup" aria-label="Kind">
-                {(['note', 'follow_up'] as const).map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    role="radio"
-                    aria-checked={noteKind === k}
-                    onClick={() => setNoteKind(k)}
-                    className={cx(
-                      'rounded-lg px-2.5 py-1 text-xs font-medium',
-                      noteKind === k
-                        ? 'bg-accent/20 text-accent'
-                        : 'text-text-muted hover:bg-white/8',
-                    )}
-                  >
-                    {k === 'note' ? 'Note' : 'Follow-up'}
-                  </button>
-                ))}
-              </div>
-              <Textarea
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder={noteKind === 'note' ? 'Add an update…' : 'What needs following up?'}
-                aria-label="Note"
-                className="min-h-16"
-              />
-              <div className="flex items-center gap-2">
-                {noteKind === 'follow_up' && (
-                  <Input
-                    type="date"
-                    min={todayIso()}
-                    value={remindOn}
-                    onChange={(e) => setRemindOn(e.target.value)}
-                    aria-label="Remind me on"
-                    className="max-w-44"
-                  />
-                )}
-                <Button
-                  type="submit"
-                  size="sm"
-                  variant="primary"
-                  className="ml-auto"
-                  loading={addNote.isPending}
-                  disabled={!note.trim()}
-                >
-                  Add
-                </Button>
-              </div>
-            </form>
-            <ol className="mt-3 space-y-3">
-              {t.notes.map((n) => (
-                <li key={n.id} className="flex gap-3">
-                  <Avatar id={n.author.id} name={n.author.name} size={26} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 text-xs text-text-faint">
-                      <span className="font-medium text-text-muted">{n.author.name}</span>
-                      {n.kind === 'follow_up' && (
-                        <Badge tone="warning">
-                          Follow-up{n.remindOn ? ` · ${shortDate(n.remindOn)}` : ''}
-                        </Badge>
-                      )}
-                      <span>{timeAgo(n.createdAt)}</span>
-                    </div>
-                    <p
-                      className={cx(
-                        'mt-0.5 text-sm whitespace-pre-wrap',
-                        n.kind === 'state_change' && 'text-text-faint italic',
-                      )}
-                    >
-                      {n.body}
-                    </p>
-                  </div>
-                </li>
-              ))}
-            </ol>
-          </div>
+          <TaskDiscussion ticket={t} session={session} onChanged={() => refresh(t.id)} />
         </div>
       )}
     </Drawer>
@@ -577,5 +480,271 @@ export function NewTicketDialog({
         </div>
       </form>
     </Dialog>
+  );
+}
+
+/** One-click AI summary of a task (Groq, set up by an admin in Settings). */
+function AiSummary({ ticketId }: { ticketId: string }) {
+  const summarize = useMutation({
+    mutationFn: () => api<{ summary: string }>('POST', `/api/v1/ai/tickets/${ticketId}/summary`),
+  });
+  return (
+    <div>
+      {!summarize.data && (
+        <Button size="sm" onClick={() => summarize.mutate()} loading={summarize.isPending}>
+          <Sparkles className="size-3.5 text-accent" aria-hidden /> Summarise with AI
+        </Button>
+      )}
+      {summarize.error && (
+        <p className="mt-2 text-xs text-warning" role="status">
+          {errorText(summarize.error)}
+        </p>
+      )}
+      {summarize.data && (
+        <div className="glass !rounded-xl border-accent/30 p-3" aria-live="polite">
+          <div className="mb-1 flex items-center gap-2 text-xs font-semibold text-accent">
+            <Sparkles className="size-3.5" aria-hidden /> AI summary
+            <button
+              type="button"
+              className="ml-auto text-text-faint hover:text-text"
+              onClick={() => summarize.mutate()}
+            >
+              Refresh
+            </button>
+          </div>
+          <p className="text-sm whitespace-pre-wrap text-text-muted">{summarize.data.summary}</p>
+          <p className="mt-1 text-[10px] text-text-faint">AI can be wrong. Check before acting.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+type Tab = 'comments' | 'notes';
+
+/** Shared comments (with follow-ups and state history) and private notes only you can read. */
+function TaskDiscussion({
+  ticket: t,
+  session,
+  onChanged,
+}: {
+  ticket: TicketDetail;
+  session: Session;
+  onChanged: () => void;
+}) {
+  const [tab, setTab] = useState<Tab>('comments');
+  const [kind, setKind] = useState<'comment' | 'follow_up'>('comment');
+  const [text, setText] = useState('');
+  const [remindOn, setRemindOn] = useState('');
+  const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
+  const manager = canManageTeam(session.user.role);
+  const shared = t.notes.filter((n) => !n.private);
+  const mine = t.notes.filter((n) => n.private);
+  const list = tab === 'comments' ? shared : mine;
+
+  const add = useMutation({
+    mutationFn: () =>
+      api('POST', `/api/v1/tickets/${t.id}/notes`, {
+        kind: tab === 'notes' ? 'note' : kind,
+        body: text,
+        remindOn: tab === 'comments' && kind === 'follow_up' && remindOn ? remindOn : null,
+      }),
+    onSuccess: () => {
+      setText('');
+      setRemindOn('');
+      onChanged();
+    },
+  });
+  const save = useMutation({
+    mutationFn: (e: { id: string; body: string }) =>
+      api('PATCH', `/api/v1/tickets/${t.id}/notes/${e.id}`, { body: e.body }),
+    onSuccess: () => {
+      setEditing(null);
+      onChanged();
+    },
+  });
+  const remove = useMutation({
+    mutationFn: (noteId: string) => api('DELETE', `/api/v1/tickets/${t.id}/notes/${noteId}`),
+    onSuccess: onChanged,
+  });
+  const error = add.error ?? save.error ?? remove.error;
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (text.trim()) add.mutate();
+  }
+
+  const tabBtn = (key: Tab, label: string, count: number) => (
+    <button
+      key={key}
+      type="button"
+      role="tab"
+      id={`tab-${key}`}
+      aria-selected={tab === key}
+      aria-controls="discussion-panel"
+      onClick={() => setTab(key)}
+      className={cx(
+        'rounded-lg px-3 py-1.5 text-xs font-semibold',
+        tab === key ? 'bg-accent/20 text-accent' : 'text-text-muted hover:bg-white/8',
+      )}
+    >
+      {label} <span className="opacity-60">{count}</span>
+    </button>
+  );
+
+  return (
+    <div>
+      <div className="mb-2 flex items-center gap-1" role="tablist" aria-label="Discussion">
+        {tabBtn('comments', 'Comments', shared.filter((n) => n.kind !== 'state_change').length)}
+        {tabBtn('notes', 'My notes', mine.length)}
+      </div>
+      <div id="discussion-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+        {error && <Alert>{errorText(error)}</Alert>}
+        <form onSubmit={submit} className="glass space-y-2 !rounded-xl p-3">
+          {tab === 'comments' ? (
+            <div className="flex gap-1" role="radiogroup" aria-label="Kind">
+              {(['comment', 'follow_up'] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="radio"
+                  aria-checked={kind === k}
+                  onClick={() => setKind(k)}
+                  className={cx(
+                    'rounded-lg px-2.5 py-1 text-xs font-medium',
+                    kind === k ? 'bg-accent/20 text-accent' : 'text-text-muted hover:bg-white/8',
+                  )}
+                >
+                  {k === 'comment' ? 'Comment' : 'Follow-up'}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="flex items-center gap-1.5 text-[11px] text-text-faint">
+              <Lock className="size-3" aria-hidden /> Only you can see your notes.
+            </p>
+          )}
+          <Textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={
+              tab === 'notes'
+                ? 'A private note to yourself…'
+                : kind === 'comment'
+                  ? 'Write a comment for the team…'
+                  : 'What needs following up?'
+            }
+            aria-label={tab === 'notes' ? 'Private note' : 'Comment'}
+            className="min-h-16"
+          />
+          <div className="flex items-center gap-2">
+            {tab === 'comments' && kind === 'follow_up' && (
+              <Input
+                type="date"
+                min={todayIso()}
+                value={remindOn}
+                onChange={(e) => setRemindOn(e.target.value)}
+                aria-label="Remind me on"
+                className="max-w-44"
+              />
+            )}
+            <Button
+              type="submit"
+              size="sm"
+              variant="primary"
+              className="ml-auto"
+              loading={add.isPending}
+              disabled={!text.trim()}
+            >
+              {tab === 'notes' ? 'Save note' : 'Post'}
+            </Button>
+          </div>
+        </form>
+        {list.length === 0 && (
+          <p className="mt-3 text-sm text-text-faint">
+            {tab === 'notes' ? 'No private notes yet.' : 'No comments yet. Start the conversation.'}
+          </p>
+        )}
+        <ol className="mt-3 space-y-3">
+          {list.map((n) => {
+            const own = n.author.id === session.user.id;
+            const canDelete = n.kind !== 'state_change' && (own || (manager && !n.private));
+            return (
+              <li key={n.id} className="group flex gap-3">
+                <Avatar id={n.author.id} name={n.author.name} size={26} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-text-faint">
+                    <span className="font-medium text-text-muted">{n.author.name}</span>
+                    {n.kind === 'follow_up' && (
+                      <Badge tone="warning">
+                        Follow-up{n.remindOn ? ` · ${shortDate(n.remindOn)}` : ''}
+                      </Badge>
+                    )}
+                    <span>{timeAgo(n.createdAt)}</span>
+                    {n.editedAt && <span>(edited)</span>}
+                    <span className="ml-auto flex gap-2 opacity-70 group-hover:opacity-100">
+                      {own && n.kind !== 'state_change' && (
+                        <button
+                          type="button"
+                          className="hover:text-text"
+                          onClick={() => setEditing({ id: n.id, body: n.body })}
+                        >
+                          Edit
+                        </button>
+                      )}
+                      {canDelete && (
+                        <button
+                          type="button"
+                          className="hover:text-danger"
+                          onClick={() => {
+                            if (window.confirm('Delete this for everyone who can see it?'))
+                              remove.mutate(n.id);
+                          }}
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                  {editing?.id === n.id ? (
+                    <form
+                      className="mt-1 space-y-2"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (editing.body.trim()) save.mutate(editing);
+                      }}
+                    >
+                      <Textarea
+                        value={editing.body}
+                        onChange={(e) => setEditing({ id: n.id, body: e.target.value })}
+                        aria-label="Edit"
+                        className="min-h-16"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <Button size="sm" onClick={() => setEditing(null)}>
+                          Cancel
+                        </Button>
+                        <Button size="sm" variant="primary" type="submit" loading={save.isPending}>
+                          Save
+                        </Button>
+                      </div>
+                    </form>
+                  ) : (
+                    <p
+                      className={cx(
+                        'mt-0.5 text-sm whitespace-pre-wrap',
+                        n.kind === 'state_change' && 'text-text-faint italic',
+                      )}
+                    >
+                      {n.body}
+                    </p>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+    </div>
   );
 }

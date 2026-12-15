@@ -37,6 +37,7 @@ import {
   Stat,
 } from '../components/ui';
 import { errorText } from '../lib/api';
+import { openSignedIn } from '../lib/auth';
 import { shortDate, todayIso, weekday } from '../lib/format';
 import { useMyWork, useTeamDashboard } from '../lib/queries';
 
@@ -512,6 +513,11 @@ function ToolTile({
       href={url}
       target="_blank"
       rel="noopener noreferrer"
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        openSignedIn(url);
+      }}
       className={cx(cls, 'hover:-translate-y-0.5 hover:border-line-strong')}
     >
       {inner}

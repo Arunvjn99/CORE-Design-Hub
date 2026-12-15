@@ -1,6 +1,7 @@
 import {
   appLinksSchema,
   azureSettingsInputSchema,
+  groqSettingsInputSchema,
   type AzureSettingsInput,
   parseAzureLink,
   figmaSettingsInputSchema,
@@ -12,6 +13,8 @@ import { Hono } from 'hono';
 import { type AppDeps, type AppEnv, audit, requireRole, tx } from '../context';
 import { figmaItems, integrationSettings } from '../db/schema';
 import { AzureError, fetchTeamAreaPaths, testAzure } from '../integrations/azure';
+import { DEFAULT_GROQ_MODEL, GroqError, groqChat } from '../integrations/groq';
+import { sourceUrls } from '../services/analytics';
 import { FigmaError, testFigma } from '../integrations/figma';
 import { decryptSecret, encryptSecret, randomToken } from '../lib/crypto';
 import { badRequest } from '../lib/errors';
@@ -97,8 +100,78 @@ export function integrationRoutes(deps: AppDeps) {
         lastError: s.figmaLastError,
       },
       apps: { aiStudioUrl: s.aiStudioUrl, pixelUrl: s.pixelUrl },
+      groq: { configured: Boolean(s.groqKeyEnc), model: s.groqModel ?? DEFAULT_GROQ_MODEL },
+      analytics: {
+        sources: (['ai_studio', 'pixel'] as const).map((app) => ({
+          app,
+          connected: Boolean(sourceUrls(deps)[app]),
+          lastSyncAt: s.analyticsStatus[app]?.at ?? null,
+          rows: s.analyticsStatus[app]?.rows ?? 0,
+          lastError: s.analyticsStatus[app]?.error ?? null,
+        })),
+      },
     };
   };
+
+  /** Groq key for AI summaries and search answers. Only admins can see that one is set or change it. */
+  app.put('/groq', async (c) => {
+    const auth = requireRole(c, 'admin');
+    const body = groqSettingsInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw badRequest(body.error.issues[0]?.message ?? 'Check the Groq key.');
+    return c.json(
+      await tx(deps, auth, async (t) => {
+        await t.insert(integrationSettings).values({ orgId: auth.orgId }).onConflictDoNothing();
+        await t
+          .update(integrationSettings)
+          .set({
+            ...(body.data.apiKey !== undefined
+              ? { groqKeyEnc: body.data.apiKey ? encryptSecret(body.data.apiKey, key) : null }
+              : {}),
+            ...(body.data.model ? { groqModel: body.data.model } : {}),
+            updatedAt: sql`now()`,
+          })
+          .where(eq(integrationSettings.orgId, auth.orgId));
+        await audit(t, auth, 'settings.groq_saved', null, {
+          keyChanged: body.data.apiKey !== undefined,
+          keyRemoved: body.data.apiKey === null,
+          model: body.data.model,
+        });
+        return view(auth.orgId, t);
+      }),
+    );
+  });
+
+  app.post('/groq/test', async (c) => {
+    const auth = requireRole(c, 'admin');
+    const body = groqSettingsInputSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!body.success) throw badRequest('Check the Groq key.');
+    const saved = await tx(deps, auth, async (t) => {
+      const [s] = await t.select().from(integrationSettings).limit(1);
+      return {
+        apiKey: s?.groqKeyEnc ? decryptSecret(s.groqKeyEnc, key) : null,
+        model: s?.groqModel ?? DEFAULT_GROQ_MODEL,
+      };
+    });
+    const apiKey = body.data.apiKey ?? saved.apiKey;
+    const model = body.data.model ?? saved.model;
+    if (!apiKey)
+      return c.json({ ok: false, message: 'Paste a Groq API key first.' } satisfies TestResult);
+    try {
+      await groqChat(
+        apiKey,
+        model,
+        [{ role: 'user', content: 'Reply with the word OK.' }],
+        deps.fetchFn,
+        5,
+      );
+      return c.json({ ok: true, message: `Groq answered using ${model}.` } satisfies TestResult);
+    } catch (error) {
+      return c.json({
+        ok: false,
+        message: error instanceof GroqError ? error.message : 'Could not reach Groq.',
+      } satisfies TestResult);
+    }
+  });
 
   app.get('/', async (c) => {
     const auth = requireRole(c, 'admin', 'head');

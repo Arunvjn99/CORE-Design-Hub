@@ -1,6 +1,22 @@
-import type { Integrations, Session, TestResult } from '@hub/contracts';
+import {
+  APP_NAMES,
+  GROQ_MODELS,
+  type Integrations,
+  type Session,
+  type TestResult,
+} from '@hub/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Copy, KeyRound, Link2, RefreshCw, Workflow, XCircle } from 'lucide-react';
+import {
+  BarChart3,
+  CheckCircle2,
+  Copy,
+  KeyRound,
+  Link2,
+  RefreshCw,
+  Sparkles,
+  Workflow,
+  XCircle,
+} from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import {
   Alert,
@@ -11,6 +27,7 @@ import {
   FigmaIcon,
   Input,
   PageHeader,
+  Select,
   Spinner,
   Textarea,
 } from '../components/ui';
@@ -42,6 +59,8 @@ export function SettingsPage({ session }: { session: Session }) {
           <div className="space-y-6">
             <FigmaCard data={q.data} isAdmin={isAdmin} />
             <AppsCard data={q.data} isAdmin={isAdmin} />
+            {isAdmin && <GroqCard data={q.data} />}
+            <AnalyticsCard data={q.data} isAdmin={isAdmin} />
           </div>
         </div>
       )}
@@ -530,6 +549,166 @@ function AppsCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) {
           </Button>
         )}
       </form>
+    </Card>
+  );
+}
+
+/** Groq powers AI summaries and search answers. Admin only: heads do not even see this card. */
+function GroqCard({ data }: { data: Integrations }) {
+  const refresh = useRefresh();
+  const [apiKey, setApiKey] = useState('');
+  const [model, setModel] = useState(data.groq.model);
+  const body = () => ({ ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}), model });
+  const save = useMutation({
+    mutationFn: () => api<Integrations>('PUT', '/api/v1/integrations/groq', body()),
+    onSuccess: () => {
+      setApiKey('');
+      refresh();
+    },
+  });
+  const removeKey = useMutation({
+    mutationFn: () => api<Integrations>('PUT', '/api/v1/integrations/groq', { apiKey: null }),
+    onSuccess: refresh,
+  });
+  const test = useMutation({
+    mutationFn: () => api<TestResult>('POST', '/api/v1/integrations/groq/test', body()),
+  });
+  return (
+    <Card>
+      <Header
+        icon={<Sparkles className="size-5" />}
+        title="AI (Groq)"
+        text="Summarises tasks and answers questions in Search. Only admins can see or change this key."
+        status={
+          data.groq.configured ? (
+            <Badge tone="success">
+              <CheckCircle2 className="size-3" aria-hidden /> Key saved
+            </Badge>
+          ) : (
+            <Badge>Not set up</Badge>
+          )
+        }
+      />
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+      >
+        <Field
+          label="Groq API key"
+          hint={
+            data.groq.configured
+              ? 'A key is saved. Paste a new one only to replace it.'
+              : 'Create one at console.groq.com → API Keys, then paste it here.'
+          }
+        >
+          {(id, d) => (
+            <Input
+              id={id}
+              aria-describedby={d}
+              type="password"
+              autoComplete="off"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder={data.groq.configured ? '••••••••••••' : 'gsk_…'}
+            />
+          )}
+        </Field>
+        <Field label="Model" hint="70B is the most accurate; 8B is the fastest">
+          {(id, d) => (
+            <Select
+              id={id}
+              aria-describedby={d}
+              value={model}
+              onChange={(e) => setModel(e.target.value as typeof model)}
+            >
+              {GROQ_MODELS.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+        {(save.error ?? removeKey.error) && (
+          <Alert>{errorText(save.error ?? removeKey.error)}</Alert>
+        )}
+        <ResultLine result={test.data} />
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" variant="primary" loading={save.isPending}>
+            Save
+          </Button>
+          <Button
+            onClick={() => test.mutate()}
+            loading={test.isPending}
+            disabled={!apiKey.trim() && !data.groq.configured}
+          >
+            Test
+          </Button>
+          {data.groq.configured && (
+            <Button
+              variant="danger"
+              className="ml-auto"
+              loading={removeKey.isPending}
+              onClick={() => {
+                if (window.confirm('Remove the Groq key? AI summaries and answers stop working.'))
+                  removeKey.mutate();
+              }}
+            >
+              Remove key
+            </Button>
+          )}
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+/** Usage synced from CORE AI Studio and Core Pixel (read-only database access set up on the server). */
+function AnalyticsCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) {
+  const refresh = useRefresh();
+  const sync = useMutation({
+    mutationFn: () => api<TestResult>('POST', '/api/v1/analytics/sync'),
+    onSettled: refresh,
+  });
+  const anyConnected = data.analytics.sources.some((s) => s.connected);
+  return (
+    <Card>
+      <Header
+        icon={<BarChart3 className="size-5" />}
+        title="App analytics"
+        text="Designs, AI runs and token use from CORE AI Studio and Core Pixel. Syncs every 30 minutes."
+        status={
+          anyConnected ? <Badge tone="success">Connected</Badge> : <Badge>Not connected</Badge>
+        }
+      />
+      <ul className="space-y-2">
+        {data.analytics.sources.map((s) => (
+          <li key={s.app} className="glass flex items-center gap-3 !rounded-xl p-3 text-sm">
+            <span className="flex-1 font-medium">{APP_NAMES[s.app]}</span>
+            {!s.connected ? (
+              <Badge>Not connected</Badge>
+            ) : s.lastError ? (
+              <Badge tone="danger">{s.lastError}</Badge>
+            ) : (
+              <Badge tone="success">
+                {s.lastSyncAt
+                  ? `${String(s.rows)} rows · ${timeAgo(s.lastSyncAt)}`
+                  : 'Waiting for first sync'}
+              </Badge>
+            )}
+          </li>
+        ))}
+      </ul>
+      <ResultLine result={sync.data} />
+      {sync.error && <Alert>{errorText(sync.error)}</Alert>}
+      {isAdmin && anyConnected && (
+        <Button className="mt-4" onClick={() => sync.mutate()} loading={sync.isPending}>
+          <RefreshCw className="size-4" aria-hidden /> Sync now
+        </Button>
+      )}
     </Card>
   );
 }

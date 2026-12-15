@@ -14,3 +14,4 @@ export const unauthorized = () => new ApiError(401, 'UNAUTHENTICATED', 'Please s
 export const forbidden = (message = 'You do not have access to this.') =>
   new ApiError(403, 'FORBIDDEN', message);
 export const notFound = (what = 'It') => new ApiError(404, 'NOT_FOUND', `${what} was not found.`);
+export const conflict = (message: string) => new ApiError(409, 'CONFLICT', message);

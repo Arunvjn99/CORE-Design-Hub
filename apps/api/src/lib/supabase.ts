@@ -26,6 +26,8 @@ export interface VerifiedIdentity {
   externalId: string;
   email: string;
   name: string;
+  /** True when the env allow-list admits the email; otherwise the person must be added on the Team page. */
+  allowedByConfig: boolean;
 }
 
 export function isAllowedEmail(
@@ -71,7 +73,6 @@ export async function verifySupabaseToken(
     throw new SupabaseAuthError('not_allowed');
   if (!user.email_confirmed_at && !user.confirmed_at)
     throw new SupabaseAuthError('email_unconfirmed');
-  if (!isAllowedEmail(config, email)) throw new SupabaseAuthError('not_allowed');
   const meta = user.user_metadata ?? {};
   const named = [meta['full_name'], meta['name']].find(
     (v): v is string => typeof v === 'string' && v.trim().length > 0,
@@ -80,5 +81,6 @@ export async function verifySupabaseToken(
     externalId: user.id,
     email,
     name: (named ?? email.split('@')[0] ?? 'User').trim().slice(0, 120),
+    allowedByConfig: isAllowedEmail(config, email) || config.BOOTSTRAP_ADMIN_EMAILS.includes(email),
   };
 }

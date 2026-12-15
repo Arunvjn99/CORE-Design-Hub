@@ -19,7 +19,7 @@ done
 
 info "Installing files in $DEPLOY_DIR"
 rssh "mkdir -p '$DEPLOY_DIR/scripts/deploy' && chmod 700 '$DEPLOY_DIR'"
-tar -C "$REPO_ROOT" -cf - docker-compose.prod.yml scripts/deploy/remote-release.sh scripts/deploy/install-edge.sh scripts/deploy/edge_patch.py \
+tar -C "$REPO_ROOT" -cf - docker-compose.prod.yml scripts/deploy/remote-release.sh scripts/deploy/install-edge.sh scripts/deploy/setup-analytics.sh scripts/deploy/connect-analytics.sh scripts/deploy/edge_patch.py \
   | rssh "tar -C '$DEPLOY_DIR' -xf -"
 
 info "Releasing $TAG on the server"

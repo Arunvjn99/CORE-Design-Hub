@@ -1,5 +1,6 @@
 import type { Session } from '@hub/contracts';
 import { canManageTeam } from '@hub/contracts';
+import { AnalyticsPage } from '../pages/analytics';
 import { createBrowserRouter, Link, Navigate, RouterProvider } from 'react-router';
 import { useMemo } from 'react';
 import { Alert, Spinner } from '../components/ui';
@@ -39,6 +40,7 @@ function Routes({ session }: { session: Session }) {
             { path: 'team', element: <TeamPage session={session} /> },
             { path: 'leave', element: <LeavePage session={session} /> },
             { path: 'search', element: <SearchPage /> },
+            { path: 'analytics', element: <AnalyticsPage /> },
             {
               path: 'settings',
               element: manager ? <SettingsPage session={session} /> : <Navigate to="/" replace />,

@@ -58,17 +58,45 @@ export const memberSchema = meSchema.extend({
   lastSeenAt: z.string().nullable(),
   onLeaveToday: z.boolean(),
   openTickets: z.number().int(),
+  /** invited: added on the Team page, has not signed in yet. */
+  status: z.enum(['invited', 'active', 'off']),
+  createdAt: z.string(),
 });
 export type Member = z.infer<typeof memberSchema>;
 
-export const updateMemberSchema = z
+const memberName = z.string().trim().min(1).max(120);
+const memberTitle = z.string().trim().max(120).nullable();
+const memberSkills = z.array(z.string().trim().min(1).max(40)).max(20);
+
+export const createMemberSchema = z
   .object({
-    role: roleSchema.optional(),
-    title: z.string().trim().max(120).nullable().optional(),
-    skills: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
-    active: z.boolean().optional(),
+    email: z.string().trim().toLowerCase().pipe(z.email('Enter a valid email')),
+    name: memberName,
+    role: roleSchema.default('member'),
+    title: memberTitle.optional(),
+    skills: memberSkills.default([]),
   })
   .strict();
+export type CreateMemberInput = z.input<typeof createMemberSchema>;
+
+/** People seen in CORE AI Studio or Core Pixel who are not in the Hub yet. */
+export const memberSuggestionSchema = z.object({
+  email: z.string(),
+  apps: z.array(z.enum(['ai_studio', 'pixel'])),
+  lastActive: isoDate,
+});
+export type MemberSuggestion = z.infer<typeof memberSuggestionSchema>;
+
+export const updateMemberSchema = z
+  .object({
+    name: memberName.optional(),
+    role: roleSchema.optional(),
+    title: memberTitle.optional(),
+    skills: memberSkills.optional(),
+    active: z.boolean().optional(),
+  })
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, 'Nothing to change');
 
 /* ───────── Tickets ───────── */
 
@@ -109,9 +137,12 @@ export type Ticket = z.infer<typeof ticketSchema>;
 export const ticketNoteSchema = z.object({
   id: z.uuid(),
   author: userRefSchema,
-  kind: z.enum(['note', 'follow_up', 'state_change']),
+  /** comment: the whole team sees it; note: private to its author; follow_up: a dated reminder. */
+  kind: z.enum(['comment', 'note', 'follow_up', 'state_change']),
   body: z.string(),
   remindOn: isoDate.nullable(),
+  private: z.boolean(),
+  editedAt: z.string().nullable(),
   createdAt: z.string(),
 });
 export type TicketNote = z.infer<typeof ticketNoteSchema>;
@@ -162,11 +193,13 @@ export const updateTicketSchema = z
 
 export const createNoteSchema = z
   .object({
-    kind: z.enum(['note', 'follow_up']),
+    kind: z.enum(['comment', 'note', 'follow_up']),
     body: z.string().trim().min(1).max(5000),
     remindOn: isoDate.nullable().optional(),
   })
   .strict();
+
+export const editNoteSchema = z.object({ body: z.string().trim().min(1).max(5000) }).strict();
 
 export const ticketListQuerySchema = z.object({
   assignee: z.union([z.uuid(), z.literal('me'), z.literal('none')]).optional(),
@@ -176,7 +209,10 @@ export const ticketListQuerySchema = z.object({
 
 /* ───────── Leave ───────── */
 
-export const leaveKindSchema = z.enum(['annual', 'sick', 'comp_off', 'other']);
+export const leaveKindSchema = z.enum(['annual', 'sick', 'comp_off', 'wfh', 'other']);
+/** Work from home keeps a person available; every other kind means they are away. */
+export const isAway = (kind: LeaveKind): boolean => kind !== 'wfh';
+export type LeaveKind = z.infer<typeof leaveKindSchema>;
 export const leaveSchema = z.object({
   id: z.uuid(),
   user: userRefSchema,
@@ -204,6 +240,28 @@ export const createLeaveSchema = z
   });
 
 export const decideLeaveSchema = z.object({ decision: z.enum(['approved', 'rejected']) }).strict();
+
+export const leaveAdviceSchema = z.object({
+  verdict: z.enum(['good', 'caution', 'avoid']),
+  headline: z.string(),
+  reasons: z.array(z.string()),
+  workingDays: z.number().int(),
+  teamSize: z.number().int(),
+  days: z.array(
+    z.object({
+      date: isoDate,
+      away: z.array(userRefSchema),
+      wfh: z.array(userRefSchema),
+      /** Share of the rest of the team that is away that day (0..1). */
+      awayShare: z.number(),
+    }),
+  ),
+  dueTickets: z.array(z.object({ id: z.uuid(), title: z.string(), dueDate: isoDate })),
+  alternative: z
+    .object({ startDate: isoDate, endDate: isoDate, maxAway: z.number().int() })
+    .nullable(),
+});
+export type LeaveAdvice = z.infer<typeof leaveAdviceSchema>;
 
 /* ───────── Integrations ───────── */
 
@@ -261,11 +319,81 @@ export const integrationsSchema = z.object({
     fileCount: z.number().int(),
   }),
   apps: appLinksSchema,
+  groq: z.object({ configured: z.boolean(), model: z.string() }),
+  analytics: z.object({
+    sources: z.array(
+      z.object({
+        app: z.enum(['ai_studio', 'pixel']),
+        connected: z.boolean(),
+        lastSyncAt: z.string().nullable(),
+        rows: z.number().int(),
+        lastError: z.string().nullable(),
+      }),
+    ),
+  }),
 });
 export type Integrations = z.infer<typeof integrationsSchema>;
 
 export const testResultSchema = z.object({ ok: z.boolean(), message: z.string() });
 export type TestResult = z.infer<typeof testResultSchema>;
+
+export const GROQ_MODELS = [
+  'llama-3.3-70b-versatile',
+  'llama-3.1-8b-instant',
+  'openai/gpt-oss-120b',
+] as const;
+export const groqSettingsInputSchema = z
+  .object({
+    /** Leave out to keep the saved key; null removes it. */
+    apiKey: z.string().trim().min(20).max(200).nullable().optional(),
+    model: z.enum(GROQ_MODELS).optional(),
+  })
+  .strict();
+
+export const aiAskSchema = z.object({ question: z.string().trim().min(2).max(500) }).strict();
+export const aiAnswerSchema = z.object({
+  answer: z.string(),
+  sources: z.array(
+    z.object({ kind: z.enum(['ticket', 'person', 'figma']), label: z.string(), id: z.string() }),
+  ),
+});
+export type AiAnswer = z.infer<typeof aiAnswerSchema>;
+
+/* ───────── Analytics (synced from CORE AI Studio and Core Pixel) ───────── */
+
+export const APP_NAMES = { ai_studio: 'CORE AI Studio', pixel: 'Core Pixel' } as const;
+export const analyticsAppSchema = z.enum(['ai_studio', 'pixel']);
+const usageTotalsSchema = z.object({
+  designs: z.number().int(),
+  runs: z.number().int(),
+  inputTokens: z.number().int(),
+  outputTokens: z.number().int(),
+  costUsd: z.number(),
+});
+export type UsageTotals = z.infer<typeof usageTotalsSchema>;
+export const analyticsSchema = z.object({
+  from: isoDate,
+  to: isoDate,
+  totals: usageTotalsSchema,
+  byApp: z.array(usageTotalsSchema.extend({ app: analyticsAppSchema })),
+  people: z.array(
+    usageTotalsSchema.extend({
+      email: z.string(),
+      user: userRefSchema.nullable(),
+      byApp: z.record(z.string(), usageTotalsSchema),
+    }),
+  ),
+  daily: z.array(
+    z.object({
+      day: isoDate,
+      ai_studio: z.number().int(),
+      pixel: z.number().int(),
+      tokens: z.number().int(),
+    }),
+  ),
+  lastSyncAt: z.string().nullable(),
+});
+export type Analytics = z.infer<typeof analyticsSchema>;
 
 /* ───────── Dashboards ───────── */
 
@@ -411,4 +539,32 @@ export function canManageTeam(role: Role): boolean {
 export function figmaLink(fileKey: string, nodeId?: string | null): string {
   const base = `https://www.figma.com/design/${encodeURIComponent(fileKey)}`;
   return nodeId ? `${base}?node-id=${encodeURIComponent(nodeId.replace(':', '-'))}` : base;
+}
+
+/** Monday..Friday between two ISO dates, inclusive. */
+export function workingDays(from: string, to: string): string[] {
+  const out: string[] = [];
+  for (let d = from; d <= to && out.length < 400;) {
+    const dow = new Date(`${d}T00:00:00Z`).getUTCDay();
+    if (dow !== 0 && dow !== 6) out.push(d);
+    d = new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  }
+  return out;
+}
+
+/**
+ * Plain advice for a leave request: how many teammates are away on each working day and which of
+ * my open tasks fall due inside it. avoid: half the team (or more) is away on some day;
+ * caution: a quarter or more is away, or my tasks fall due; good otherwise.
+ */
+export function adviseLeave(input: {
+  days: { date: string; awayCount: number }[];
+  teamSize: number;
+  dueCount: number;
+}): { verdict: 'good' | 'caution' | 'avoid'; maxShare: number } {
+  const others = Math.max(1, input.teamSize - 1);
+  const maxShare = Math.max(0, ...input.days.map((d) => d.awayCount / others));
+  const verdict =
+    maxShare >= 0.5 ? 'avoid' : maxShare >= 0.25 || input.dueCount > 0 ? 'caution' : 'good';
+  return { verdict, maxShare };
 }
