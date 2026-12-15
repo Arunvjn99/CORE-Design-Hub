@@ -258,6 +258,195 @@ ok(
   'audit log records the changes',
 );
 
+// ── Comments and private notes ──
+await member.call('POST', `/api/v1/tickets/${id}/notes`, {
+  kind: 'comment',
+  body: 'Shared comment',
+});
+await member.call('POST', `/api/v1/tickets/${id}/notes`, { kind: 'note', body: 'My secret note' });
+const asMember = await member.call('GET', `/api/v1/tickets/${id}`);
+const asAdmin = await admin.call('GET', `/api/v1/tickets/${id}`);
+ok(
+  asMember.data.notes.some((n) => n.body === 'My secret note' && n.private) &&
+    asMember.data.notes.some((n) => n.body === 'Shared comment' && !n.private),
+  'author sees their private note and the shared comment',
+);
+ok(
+  !asAdmin.data.notes.some((n) => n.body === 'My secret note') &&
+    asAdmin.data.notes.some((n) => n.body === 'Shared comment'),
+  'even an admin cannot read someone else’s private note (row-level security)',
+);
+const comment = asMember.data.notes.find((n) => n.body === 'Shared comment');
+ok(
+  (await admin.call('PATCH', `/api/v1/tickets/${id}/notes/${comment.id}`, { body: 'hacked' }))
+    .status === 403,
+  'only the author can edit a comment',
+);
+ok(
+  (await member.call('PATCH', `/api/v1/tickets/${id}/notes/${comment.id}`, { body: 'Edited' }))
+    .status === 204 &&
+    (await member.call('GET', `/api/v1/tickets/${id}`)).data.notes.some(
+      (n) => n.body === 'Edited' && n.editedAt,
+    ),
+  'author edits their comment (marked edited)',
+);
+ok(
+  (await admin.call('DELETE', `/api/v1/tickets/${id}/notes/${comment.id}`)).status === 204,
+  'an admin can remove a shared comment',
+);
+
+// ── Work from home and leave advice ──
+const wfh = await member.call('POST', '/api/v1/leave', {
+  kind: 'wfh',
+  startDate: '2027-02-01',
+  endDate: '2027-02-01',
+});
+ok(wfh.status === 201, 'work-from-home request created');
+const advice = await admin.call('GET', '/api/v1/leave/advice?from=2027-02-01&to=2027-02-05');
+ok(
+  advice.status === 200 &&
+    ['good', 'caution', 'avoid'].includes(advice.data.verdict) &&
+    advice.data.workingDays === 5 &&
+    advice.data.days[0].wfh.some((u) => u.id === maya.id) &&
+    !advice.data.days[0].away.some((u) => u.id === maya.id),
+  'leave advice: WFH counts as available, verdict given',
+);
+ok(
+  (await admin.call('GET', '/api/v1/leave/advice?from=2027-02-05&to=2027-02-01')).status === 400,
+  'leave advice rejects reversed dates',
+);
+
+// ── Members ──
+const newEmail = `new${stamp}@example.com`;
+ok(
+  (await member.call('POST', '/api/v1/people', { email: newEmail, name: 'X' })).status === 403,
+  'a member cannot add people',
+);
+const added = await admin.call('POST', '/api/v1/people', {
+  email: newEmail.toUpperCase(),
+  name: 'Nia New',
+  title: 'UX designer',
+  skills: ['Research'],
+});
+ok(added.status === 201, 'admin adds a member');
+ok(
+  (await admin.call('POST', '/api/v1/people', { email: newEmail, name: 'Again' })).status === 409,
+  'adding the same email twice is refused',
+);
+const nia = (await admin.call('GET', '/api/v1/people')).data.find((p) => p.email === newEmail);
+ok(nia?.status === 'invited' && nia.title === 'UX designer', 'new member shows as invited');
+ok(
+  (await admin.call('PATCH', `/api/v1/people/${nia.id}`, { name: 'Nia N', role: 'head' }))
+    .status === 204,
+  'admin edits name and role',
+);
+ok(
+  (await admin.call('DELETE', `/api/v1/people/${maya.id}`)).status === 409,
+  'people with history cannot be removed (turn off instead)',
+);
+ok(
+  (await admin.call('DELETE', `/api/v1/people/${nia.id}`)).status === 204,
+  'unused invite removed',
+);
+const invited = client();
+const inv = await admin.call('POST', '/api/v1/people', {
+  email: `inv${stamp}@example.com`,
+  name: 'Ivy',
+});
+const ivy = await invited.signIn(`inv${stamp}@example.com`, 'Ivy Signed');
+ok(
+  inv.status === 201 && ivy.status === 200 && ivy.data.user.name === 'Ivy',
+  'an added member signs in and keeps the name the admin gave',
+);
+ok(
+  (await admin.call('GET', '/api/v1/people/suggestions')).status === 200,
+  'member suggestions load',
+);
+
+// ── Groq (admin only) and AI ──
+ok(
+  (await member.call('POST', '/api/v1/ai/ask', { question: 'Who is free?' })).data?.error?.code ===
+    'AI_OFF',
+  'AI says it is not set up until an admin adds a Groq key',
+);
+ok(
+  (await member.call('PUT', '/api/v1/integrations/groq', { apiKey: 'g'.repeat(40) })).status ===
+    403,
+  'a member cannot set the Groq key',
+);
+const badKey = await admin.call('PUT', '/api/v1/integrations/groq', {
+  apiKey: 'gsk_' + 'k'.repeat(40),
+});
+ok(
+  badKey.status === 400 && !JSON.stringify(badKey.data).includes('k'.repeat(40)),
+  'a key Groq refuses is not saved (checked with Groq first)',
+);
+ok(
+  (await admin.call('PUT', '/api/v1/integrations/groq', { apiKey: 'not-a-groq-key-at-all-123' }))
+    .status === 400,
+  'a key that is not a Groq key is rejected',
+);
+ok(
+  (await admin.call('GET', '/api/v1/integrations')).data.groq.configured === false,
+  'no Groq key is saved after the rejected attempts',
+);
+ok(
+  (await admin.call('PUT', '/api/v1/integrations/groq', { apiKey: null })).data.groq.configured ===
+    false,
+  'admin removes the Groq key',
+);
+
+// ── Remove saved tokens ──
+ok(
+  (await member.call('DELETE', '/api/v1/integrations/figma/token')).status === 403,
+  'a member cannot remove tokens',
+);
+const noAz = await admin.call('DELETE', '/api/v1/integrations/azure/token');
+ok(noAz.status === 200 && noAz.data.azure.hasToken === false, 'admin removes the Azure token');
+ok(
+  (await admin.call('DELETE', '/api/v1/integrations/github/token')).status === 404,
+  'unknown token kinds are not found',
+);
+
+// ── Analytics ──
+const an = await member.call('GET', '/api/v1/analytics?days=30');
+ok(an.status === 200 && an.data.daily.length === 30 && an.data.totals, 'analytics page loads');
+ok(
+  (await member.call('GET', '/api/v1/analytics?days=5')).status === 400,
+  'analytics rejects odd periods',
+);
+ok(
+  (await member.call('POST', '/api/v1/analytics/sync')).status === 403,
+  'only admins sync analytics',
+);
+
+// ── Design pulse ──
+const pulse = await member.call('GET', '/api/v1/pulse');
+ok(
+  pulse.status === 200 && pulse.data.fact.text && pulse.data.challenge.title,
+  'design pulse loads with a daily fact and challenge',
+);
+ok(
+  pulse.data.items.concat(pulse.data.highlights).every((i) => /^https?:\/\//.test(i.url)),
+  'pulse articles only link to http(s) pages',
+);
+const joined = await member.call('POST', '/api/v1/pulse/challenge');
+ok(
+  joined.status === 200 && joined.data.joined && joined.data.people.length >= 1,
+  'join the team challenge',
+);
+const seen = await admin.call('GET', '/api/v1/pulse');
+ok(
+  seen.data.challenge.people.length >= 1 && !seen.data.challenge.joined,
+  'teammates see who joined',
+);
+const left = await member.call('DELETE', '/api/v1/pulse/challenge');
+ok(left.status === 200 && !left.data.joined, 'leave the team challenge');
+ok(
+  (await member.call('GET', '/api/v1/pulse/img/not-an-id')).status === 404,
+  'the image relay refuses unknown ids',
+);
+
 ok((await member.call('POST', '/api/v1/auth/logout')).status === 204, 'sign out');
 ok(
   (await member.call('GET', '/api/v1/auth/session')).status === 401,

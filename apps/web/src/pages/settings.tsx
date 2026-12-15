@@ -1,6 +1,18 @@
-import type { Integrations, Session, TestResult } from '@hub/contracts';
+import { APP_NAMES, type Integrations, type Session, type TestResult } from '@hub/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Copy, KeyRound, Link2, RefreshCw, Workflow, XCircle } from 'lucide-react';
+import {
+  BarChart3,
+  CheckCircle2,
+  Copy,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Link2,
+  RefreshCw,
+  Sparkles,
+  Workflow,
+  XCircle,
+} from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import {
   Alert,
@@ -42,6 +54,8 @@ export function SettingsPage({ session }: { session: Session }) {
           <div className="space-y-6">
             <FigmaCard data={q.data} isAdmin={isAdmin} />
             <AppsCard data={q.data} isAdmin={isAdmin} />
+            {isAdmin && <GroqCard data={q.data} />}
+            <AnalyticsCard data={q.data} isAdmin={isAdmin} />
           </div>
         </div>
       )}
@@ -125,6 +139,7 @@ function AzureCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) 
   const [orgUrl, setOrgUrl] = useState(a.orgUrl ?? '');
   const [project, setProject] = useState(a.project ?? '');
   const [areas, setAreas] = useState(a.areaPaths.join('\n'));
+  const [team, setTeam] = useState('');
   const [token, setToken] = useState('');
   const [hook, setHook] = useState<{ username: string; password: string } | null>(null);
   const body = () => ({
@@ -134,11 +149,17 @@ function AzureCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) 
       .split('\n')
       .map((s) => s.trim())
       .filter(Boolean),
+    ...(team.trim() ? { team: team.trim() } : {}),
     ...(token.trim() ? { token: token.trim() } : {}),
   });
   const save = useMutation({
     mutationFn: () => api<Integrations>('PUT', '/api/v1/integrations/azure', body()),
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      // Show what the Hub worked out from the link (organization, project, team area paths).
+      setOrgUrl(saved.azure.orgUrl ?? '');
+      setProject(saved.azure.project ?? '');
+      setAreas(saved.azure.areaPaths.join('\n'));
+      setTeam('');
       setToken('');
       refresh();
     },
@@ -186,7 +207,10 @@ function AzureCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) 
         {(save.error ?? test.error ?? sync.error) && (
           <Alert>{errorText(save.error ?? test.error ?? sync.error)}</Alert>
         )}
-        <Field label="Organization URL" hint="e.g. https://dev.azure.com/your-org">
+        <Field
+          label="Organization or board link"
+          hint="Easiest: paste your team board link from the browser. The Hub reads the organization, project and team from it."
+        >
           {(id, d) => (
             <Input
               id={id}
@@ -195,30 +219,44 @@ function AzureCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) 
               disabled={!isAdmin}
               value={orgUrl}
               onChange={(e) => setOrgUrl(e.target.value)}
-              placeholder="https://dev.azure.com/…"
+              placeholder="https://dev.azure.com/…/_boards/board/t/…"
             />
           )}
         </Field>
-        <Field label="Project">
-          {(id) => (
-            <Input
-              id={id}
-              required
-              disabled={!isAdmin}
-              value={project}
-              onChange={(e) => setProject(e.target.value)}
-            />
-          )}
-        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Project" hint="Optional with a board link">
+            {(id, d) => (
+              <Input
+                id={id}
+                aria-describedby={d}
+                disabled={!isAdmin}
+                value={project}
+                onChange={(e) => setProject(e.target.value)}
+                placeholder="e.g. CORE 2.0"
+              />
+            )}
+          </Field>
+          <Field label="Team" hint="Its area paths are used">
+            {(id, d) => (
+              <Input
+                id={id}
+                aria-describedby={d}
+                disabled={!isAdmin}
+                value={team}
+                onChange={(e) => setTeam(e.target.value)}
+                placeholder="e.g. UX Team"
+              />
+            )}
+          </Field>
+        </div>
         <Field
           label="Design team area paths"
-          hint="One per line, e.g. Project\\Design. Sub-areas are included."
+          hint="Optional. One per line, e.g. CORE 2.0\\UX. Leave empty to use the team’s own area paths. Sub-areas are included."
         >
           {(id, d) => (
             <Textarea
               id={id}
               aria-describedby={d}
-              required
               disabled={!isAdmin}
               value={areas}
               onChange={(e) => setAreas(e.target.value)}
@@ -226,27 +264,16 @@ function AzureCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) 
             />
           )}
         </Field>
-        <Field
+        <SecretField
           label="Personal access token"
-          hint={
-            a.hasToken
-              ? 'A token is saved. Paste a new one only to replace it.'
-              : 'Needs “Work Items (Read)” scope.'
-          }
-        >
-          {(id, d) => (
-            <Input
-              id={id}
-              aria-describedby={d}
-              type="password"
-              autoComplete="off"
-              disabled={!isAdmin}
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder={a.hasToken ? '•••••••••••• (saved)' : 'Paste token'}
-            />
-          )}
-        </Field>
+          hint="Azure DevOps → User settings → Personal access tokens, with “Work Items (Read)”."
+          saved={a.hasToken}
+          value={token}
+          onChange={setToken}
+          disabled={!isAdmin}
+          removePath="/api/v1/integrations/azure/token"
+          onRemoved={refresh}
+        />
         <ResultLine result={test.data} />
         <ResultLine result={sync.data} />
         <div className="flex flex-wrap gap-2 pt-1">
@@ -255,11 +282,7 @@ function AzureCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) 
               <Button type="submit" variant="primary" loading={save.isPending}>
                 Save
               </Button>
-              <Button
-                onClick={() => test.mutate()}
-                loading={test.isPending}
-                disabled={!orgUrl || !project}
-              >
+              <Button onClick={() => test.mutate()} loading={test.isPending} disabled={!orgUrl}>
                 Test connection
               </Button>
             </>
@@ -332,7 +355,11 @@ function CopyRow({ label, value }: { label: string; value: string }) {
 function FigmaCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) {
   const f = data.figma;
   const refresh = useRefresh();
-  const [teams, setTeams] = useState(f.teamIds.join(', '));
+  const [teams, setTeams] = useState(
+    f.teamIds
+      .map((v) => (v.startsWith('file:') ? `https://www.figma.com/design/${v.slice(5)}` : v))
+      .join(', '),
+  );
   const [token, setToken] = useState('');
   const teamIds = () =>
     teams
@@ -352,11 +379,10 @@ function FigmaCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) 
   });
   const test = useMutation({
     mutationFn: () =>
-      api<TestResult>(
-        'POST',
-        '/api/v1/integrations/figma/test',
-        token.trim() ? { token: token.trim() } : {},
-      ),
+      api<TestResult>('POST', '/api/v1/integrations/figma/test', {
+        teamIds: teamIds(),
+        ...(token.trim() ? { token: token.trim() } : {}),
+      }),
   });
   const sync = useMutation({
     mutationFn: () => api<TestResult>('POST', '/api/v1/integrations/figma/sync'),
@@ -390,8 +416,8 @@ function FigmaCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) 
           <Alert>{errorText(save.error ?? test.error ?? sync.error)}</Alert>
         )}
         <Field
-          label="Team ids"
-          hint="The number in figma.com/files/team/<id>/… Separate several with commas."
+          label="Teams or files"
+          hint="Paste a team link (or its number), or links to Figma files. Separate several with commas or spaces. File links work even if your token has no “Projects” access."
         >
           {(id, d) => (
             <Input
@@ -404,27 +430,16 @@ function FigmaCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) 
             />
           )}
         </Field>
-        <Field
+        <SecretField
           label="Personal access token"
-          hint={
-            f.hasToken
-              ? 'A token is saved. Paste a new one only to replace it.'
-              : 'Figma → Settings → Security → Personal access tokens (file read).'
-          }
-        >
-          {(id, d) => (
-            <Input
-              id={id}
-              aria-describedby={d}
-              type="password"
-              autoComplete="off"
-              disabled={!isAdmin}
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder={f.hasToken ? '•••••••••••• (saved)' : 'Paste token'}
-            />
-          )}
-        </Field>
+          hint="Figma → Settings → Security → Personal access tokens, with read access to File content, File metadata and Projects."
+          saved={f.hasToken}
+          value={token}
+          onChange={setToken}
+          disabled={!isAdmin}
+          removePath="/api/v1/integrations/figma/token"
+          onRemoved={refresh}
+        />
         <ResultLine result={test.data} />
         <ResultLine result={sync.data} />
         <div className="flex flex-wrap gap-2 pt-1">
@@ -511,5 +526,261 @@ function AppsCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) {
         )}
       </form>
     </Card>
+  );
+}
+
+/** Groq powers AI summaries and search answers. Admin only: heads do not even see this card. */
+function GroqCard({ data }: { data: Integrations }) {
+  const refresh = useRefresh();
+  const [apiKey, setApiKey] = useState('');
+  const body = () => (apiKey.trim() ? { apiKey: apiKey.trim() } : {});
+  const save = useMutation({
+    mutationFn: () => api<Integrations>('PUT', '/api/v1/integrations/groq', body()),
+    onSuccess: () => {
+      setApiKey('');
+      refresh();
+    },
+  });
+  const removeKey = useMutation({
+    mutationFn: () => api<Integrations>('PUT', '/api/v1/integrations/groq', { apiKey: null }),
+    onSuccess: refresh,
+  });
+  const test = useMutation({
+    mutationFn: () => api<TestResult>('POST', '/api/v1/integrations/groq/test', body()),
+  });
+  return (
+    <Card>
+      <Header
+        icon={<Sparkles className="size-5" />}
+        title="AI (Groq)"
+        text="Summarises tasks and answers questions in Search. Only admins can see or change this key."
+        status={
+          data.groq.configured ? (
+            <Badge tone="success">
+              <CheckCircle2 className="size-3" aria-hidden /> Key saved
+            </Badge>
+          ) : (
+            <Badge>Not set up</Badge>
+          )
+        }
+      />
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+      >
+        <SecretField
+          label="Groq API key"
+          hint="Create one at console.groq.com → API Keys, then paste it here."
+          saved={data.groq.configured}
+          value={apiKey}
+          onChange={setApiKey}
+          placeholder="gsk_…"
+          onRemove={() => removeKey.mutateAsync()}
+        />
+        {data.groq.configured && (
+          <p className="flex items-center gap-2 text-sm text-text-muted">
+            <Sparkles className="size-4 text-accent" aria-hidden />
+            {data.groq.model ? (
+              <span>
+                Model <b className="text-text">{data.groq.model}</b>, picked automatically from the
+                models your key can use. It switches by itself if Groq retires it.
+              </span>
+            ) : (
+              <span>The best model for your key is picked automatically on first use.</span>
+            )}
+          </p>
+        )}
+        {(save.error ?? removeKey.error) && (
+          <Alert>{errorText(save.error ?? removeKey.error)}</Alert>
+        )}
+        <ResultLine result={test.data} />
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" variant="primary" loading={save.isPending}>
+            Save
+          </Button>
+          <Button
+            onClick={() => test.mutate()}
+            loading={test.isPending}
+            disabled={!apiKey.trim() && !data.groq.configured}
+          >
+            Test
+          </Button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+/** Usage synced from CORE AI Studio and Core Pixel (read-only database access set up on the server). */
+function AnalyticsCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) {
+  const refresh = useRefresh();
+  const sync = useMutation({
+    mutationFn: () => api<TestResult>('POST', '/api/v1/analytics/sync'),
+    onSettled: refresh,
+  });
+  const anyConnected = data.analytics.sources.some((s) => s.connected);
+  return (
+    <Card>
+      <Header
+        icon={<BarChart3 className="size-5" />}
+        title="App analytics"
+        text="Designs, AI runs and token use from CORE AI Studio and Core Pixel. Syncs every 30 minutes."
+        status={
+          anyConnected ? <Badge tone="success">Connected</Badge> : <Badge>Not connected</Badge>
+        }
+      />
+      <ul className="space-y-2">
+        {data.analytics.sources.map((s) => (
+          <li key={s.app} className="glass flex items-center gap-3 !rounded-xl p-3 text-sm">
+            <span className="flex-1 font-medium">{APP_NAMES[s.app]}</span>
+            {!s.connected ? (
+              <Badge>Not connected</Badge>
+            ) : s.lastError ? (
+              <Badge tone="danger">{s.lastError}</Badge>
+            ) : (
+              <Badge tone="success">
+                {s.lastSyncAt
+                  ? `${String(s.rows)} rows · ${timeAgo(s.lastSyncAt)}`
+                  : 'Waiting for first sync'}
+              </Badge>
+            )}
+          </li>
+        ))}
+      </ul>
+      <ResultLine result={sync.data} />
+      {sync.error && <Alert>{errorText(sync.error)}</Alert>}
+      {isAdmin && anyConnected && (
+        <Button className="mt-4" onClick={() => sync.mutate()} loading={sync.isPending}>
+          <RefreshCw className="size-4" aria-hidden /> Sync now
+        </Button>
+      )}
+    </Card>
+  );
+}
+
+/**
+ * A saved secret shows as "saved" with Replace and Remove; Replace opens an empty, visible-on-demand box
+ * for the new value (saved with the card's Save button). Secrets are never sent back to the browser.
+ */
+function SecretField({
+  label,
+  hint,
+  saved,
+  value,
+  onChange,
+  disabled = false,
+  placeholder = 'Paste token',
+  removePath,
+  onRemoved,
+  onRemove,
+}: {
+  label: string;
+  hint: string;
+  saved: boolean;
+  value: string;
+  onChange: (v: string) => void;
+  disabled?: boolean;
+  placeholder?: string;
+  removePath?: string;
+  onRemoved?: () => void;
+  onRemove?: () => Promise<unknown>;
+}) {
+  const [replacing, setReplacing] = useState(false);
+  const [show, setShow] = useState(false);
+  const remove = useMutation({
+    mutationFn: () => (onRemove ? onRemove() : api('DELETE', removePath ?? '')),
+    onSuccess: () => {
+      setReplacing(false);
+      onChange('');
+      onRemoved?.();
+    },
+  });
+  const editing = !saved || replacing || value !== '';
+  return (
+    <Field label={label} hint={editing ? hint : 'Saved and encrypted. It is never shown again.'}>
+      {(id, d) =>
+        editing ? (
+          <div className="space-y-2">
+            <div className="relative">
+              <Input
+                id={id}
+                aria-describedby={d}
+                type={show ? 'text' : 'password'}
+                autoComplete="off"
+                spellCheck={false}
+                autoFocus={replacing}
+                disabled={disabled}
+                value={value}
+                onChange={(e) => onChange(e.target.value)}
+                placeholder={saved ? 'Paste the new token' : placeholder}
+                className="pr-10 font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => setShow(!show)}
+                className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-1 text-text-faint hover:text-text"
+                aria-label={show ? 'Hide' : 'Show'}
+              >
+                {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+              </button>
+            </div>
+            {saved && (
+              <div className="flex items-center gap-2 text-xs text-text-faint">
+                {value
+                  ? 'Press Save to replace the saved token.'
+                  : 'The saved token stays until you save a new one.'}
+                <button
+                  type="button"
+                  className="ml-auto text-text-muted hover:text-text"
+                  onClick={() => {
+                    onChange('');
+                    setReplacing(false);
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div
+            id={id}
+            aria-describedby={d}
+            className="glass flex flex-wrap items-center gap-2 !rounded-xl p-2 pl-3"
+          >
+            <KeyRound className="size-4 text-success" aria-hidden />
+            <span className="flex-1 text-sm">Token saved</span>
+            {!disabled && (
+              <>
+                <Button size="sm" onClick={() => setReplacing(true)}>
+                  Replace
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  loading={remove.isPending}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `Remove the saved ${label.toLowerCase()}? Syncing stops until a new one is saved.`,
+                      )
+                    )
+                      remove.mutate();
+                  }}
+                >
+                  Remove
+                </Button>
+              </>
+            )}
+            {remove.error && (
+              <p className="w-full text-xs text-danger">{errorText(remove.error)}</p>
+            )}
+          </div>
+        )
+      }
+    </Field>
   );
 }

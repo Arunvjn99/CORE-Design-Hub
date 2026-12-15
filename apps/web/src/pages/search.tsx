@@ -1,11 +1,22 @@
 import { HUB_STATE_LABEL } from '@hub/contracts';
-import { ArrowUpRight, FileText, Frame, Inbox, Layers, Search, Users } from 'lucide-react';
+import { useMutation } from '@tanstack/react-query';
+import {
+  ArrowUpRight,
+  FileText,
+  Frame,
+  Inbox,
+  Layers,
+  Search,
+  Sparkles,
+  Users,
+} from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import {
   Alert,
   Avatar,
   Badge,
+  Button,
   Card,
   CardTitle,
   Empty,
@@ -16,7 +27,7 @@ import {
 } from '../components/ui';
 import { errorText } from '../lib/api';
 import { timeAgo } from '../lib/format';
-import { useSearch } from '../lib/queries';
+import { askHub, useSearch } from '../lib/queries';
 
 const KIND_ICON = { file: FileText, page: Layers, frame: Frame };
 
@@ -32,7 +43,7 @@ export function SearchPage() {
     <div className="fade-in">
       <PageHeader
         title="Search"
-        subtitle="Tickets, people and every frame in the team’s Figma files"
+        subtitle="Tickets, people and every frame in the team’s Figma files. Ask a question for an AI answer."
       />
       <form
         role="search"
@@ -66,6 +77,7 @@ export function SearchPage() {
           </Empty>
         </div>
       )}
+      {q.length >= 2 && <AskAi key={q} question={q} />}
       {q.length >= 2 && result.isPending && <Spinner label="Searching" />}
       {result.isError && <Alert>{errorText(result.error)}</Alert>}
       {r && total === 0 && (
@@ -203,5 +215,55 @@ export function SearchPage() {
         </div>
       )}
     </div>
+  );
+}
+
+/** AI answer from Hub data (Groq). Runs only when asked, so plain searches stay instant and free. */
+function AskAi({ question }: { question: string }) {
+  const ask = useMutation({ mutationFn: () => askHub(question) });
+  const looksLikeQuestion = /\?$|^(who|what|which|when|how|is|are|can|show|list)\b/i.test(question);
+  return (
+    <Card className="mb-6 border-accent/25">
+      <div className="flex flex-wrap items-center gap-3">
+        <Sparkles className="size-4 text-accent" aria-hidden />
+        <span className="flex-1 text-sm text-text-muted">
+          {looksLikeQuestion ? 'Want an AI answer to this question?' : `Ask AI about “${question}”`}
+        </span>
+        <Button
+          size="sm"
+          variant={looksLikeQuestion ? 'primary' : 'secondary'}
+          onClick={() => ask.mutate()}
+          loading={ask.isPending}
+        >
+          {ask.data ? 'Ask again' : 'Ask AI'}
+        </Button>
+      </div>
+      {ask.error && (
+        <p className="mt-3 text-sm text-warning" role="status">
+          {errorText(ask.error)}
+        </p>
+      )}
+      {ask.data && (
+        <div className="mt-3" aria-live="polite">
+          <p className="text-sm whitespace-pre-wrap">{ask.data.answer}</p>
+          {ask.data.sources.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {ask.data.sources.map((src) =>
+                src.kind === 'ticket' ? (
+                  <Link key={src.id} to={`/tickets?q=${encodeURIComponent(src.label)}`}>
+                    <Badge tone="info">{src.label}</Badge>
+                  </Link>
+                ) : (
+                  <Badge key={src.id}>{src.label}</Badge>
+                ),
+              )}
+            </div>
+          )}
+          <p className="mt-2 text-[10px] text-text-faint">
+            AI answers come only from Hub data and can be wrong.
+          </p>
+        </div>
+      )}
+    </Card>
   );
 }

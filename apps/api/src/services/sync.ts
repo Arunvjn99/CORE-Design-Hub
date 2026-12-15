@@ -6,7 +6,9 @@ import type { Tx } from '../db/client';
 import { figmaItems, integrationSettings, tickets, users } from '../db/schema';
 import {
   type AzureConfig,
+  type AzureParent,
   type AzureWorkItem,
+  fetchParents,
   fetchWorkItemIds,
   fetchWorkItems,
   hubStateFromAzure,
@@ -41,6 +43,7 @@ export async function upsertWorkItems(
   t: Tx,
   orgId: string,
   items: AzureWorkItem[],
+  parents: AzureParent[] = [],
 ): Promise<number> {
   if (items.length === 0) return 0;
   const people = await t
@@ -48,7 +51,27 @@ export async function upsertWorkItems(
     .from(users)
     .where(eq(users.active, true));
   const byEmail = new Map(people.map((p) => [p.email.toLowerCase(), p.id]));
+  // Label each child with its parent's title/type: from this batch, else the fetched parents.
+  const parentInfo = new Map<number, { title: string; type: string | null }>();
+  for (const p of parents) parentInfo.set(p.adoId, { title: p.title, type: p.workItemType });
+  for (const i of items) parentInfo.set(i.adoId, { title: i.title, type: i.workItemType });
   for (const item of items) {
+    const parent = item.parentAdoId ? parentInfo.get(item.parentAdoId) : undefined;
+    const azure = {
+      parentAdoId: item.parentAdoId,
+      parentTitle: parent?.title ?? null,
+      parentType: parent?.type ?? null,
+      iterationPath: item.iterationPath,
+      tags: item.tags,
+      boardColumn: item.boardColumn,
+      severity: item.severity,
+      effort: item.effort === null ? null : String(item.effort),
+      commentCount: item.commentCount,
+      adoCreatedAt: item.createdAt,
+      activatedAt: item.activatedAt,
+      closedAt: item.closedAt,
+      adoChangedAt: item.changedAt,
+    };
     const derived = hubStateFromAzure(item.adoState);
     const assigneeId = item.assigneeEmail ? (byEmail.get(item.assigneeEmail) ?? null) : null;
     await t
@@ -69,7 +92,9 @@ export async function upsertWorkItems(
         areaPath: item.areaPath,
         dueDate: item.dueDate,
         url: item.url,
-        doneAt: derived === 'done' ? sql`now()` : null,
+        ...azure,
+        startedAt: item.activatedAt,
+        doneAt: derived === 'done' ? (item.closedAt ?? sql`now()`) : null,
       })
       .onConflictDoUpdate({
         target: [tickets.orgId, tickets.adoId],
@@ -84,12 +109,16 @@ export async function upsertWorkItems(
           areaPath: item.areaPath,
           dueDate: sql`coalesce(${item.dueDate}::date, ${tickets.dueDate})`,
           url: item.url,
+          ...azure,
           // Assign from Azure only when the Hub has no assignee yet.
           assigneeId: sql`coalesce(${tickets.assigneeId}, ${assigneeId}::uuid)`,
           // Azure closing a ticket closes it here too; other Azure states don't override the Hub.
           hubState: derived === 'done' ? 'done' : sql`${tickets.hubState}`,
           doneAt:
-            derived === 'done' ? sql`coalesce(${tickets.doneAt}, now())` : sql`${tickets.doneAt}`,
+            derived === 'done'
+              ? sql`coalesce(${item.closedAt}::timestamptz, ${tickets.doneAt}, now())`
+              : sql`${tickets.doneAt}`,
+          startedAt: sql`coalesce(${tickets.startedAt}, ${item.activatedAt}::timestamptz)`,
           updatedAt: sql`now()`,
         },
       });
@@ -112,6 +141,13 @@ export async function syncAzure(
     try {
       const ids = onlyIds ?? (await fetchWorkItemIds(cfg, deps.fetchFn));
       const items = await fetchWorkItems(cfg, ids, deps.fetchFn);
+      const have = new Set(items.map((i) => i.adoId));
+      const missing = [
+        ...new Set(items.map((i) => i.parentAdoId).filter((p): p is number => !!p && !have.has(p))),
+      ];
+      const parents = missing.length
+        ? await fetchParents(cfg, missing, deps.fetchFn).catch(() => [])
+        : [];
       // A single-item (webhook) refresh only keeps items still under the design area paths.
       const kept = onlyIds
         ? items.filter((i) =>
@@ -119,7 +155,7 @@ export async function syncAzure(
           )
         : items;
       return await withOrg(deps.db, orgId, async (t) => {
-        const count = await upsertWorkItems(t, orgId, kept);
+        const count = await upsertWorkItems(t, orgId, kept, parents);
         if (!onlyIds) {
           await t
             .update(integrationSettings)

@@ -2,13 +2,14 @@ import { randomUUID } from 'node:crypto';
 import {
   canManageTeam,
   createNoteSchema,
+  editNoteSchema,
   createTicketSchema,
   HUB_STATE_LABEL,
   type TicketDetail,
   ticketListQuerySchema,
   updateTicketSchema,
 } from '@hub/contracts';
-import { and, desc, eq, ilike, isNull, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, isNull, or, type SQL, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { type AppDeps, type AppEnv, type AuthInfo, audit, requireAuth, tx } from '../context';
 import type { Tx } from '../db/client';
@@ -114,15 +115,32 @@ export function ticketRoutes(deps: AppDeps) {
         .innerJoin(users, eq(users.id, attachments.uploadedBy))
         .where(eq(attachments.ticketId, id))
         .orderBy(desc(attachments.createdAt));
+      const kids = row.adoId
+        ? await selectTickets(t)
+            .where(eq(tickets.parentAdoId, row.adoId))
+            .orderBy(sql`${tickets.hubState} = 'done'`, asc(tickets.adoId))
+            .limit(100)
+        : [];
+      const [parentRow] = row.parentAdoId
+        ? await t
+            .select({ id: tickets.id })
+            .from(tickets)
+            .where(eq(tickets.adoId, row.parentAdoId))
+            .limit(1)
+        : [];
       return {
         ...toTicket(row, deps.today()),
         description: row.description,
+        childItems: kids.map((k) => toTicket(k, deps.today())),
+        parentId: parentRow?.id ?? null,
         notes: notes.map(({ n, authorName }) => ({
           id: n.id,
           author: { id: n.authorId, name: authorName },
-          kind: n.kind as 'note' | 'follow_up' | 'state_change',
+          kind: n.kind as TicketDetail['notes'][number]['kind'],
           body: n.body,
           remindOn: n.remindOn,
+          private: n.private,
+          editedAt: n.editedAt,
           createdAt: n.createdAt,
         })),
         attachments: files.map(({ a, by }) => ({
@@ -198,6 +216,8 @@ export function ticketRoutes(deps: AppDeps) {
         authorId: auth.userId,
         kind: body.data.kind,
         body: body.data.body,
+        // "My notes" are private: row-level security lets only the author read them.
+        private: body.data.kind === 'note',
         remindOn: body.data.kind === 'follow_up' ? (body.data.remindOn ?? null) : null,
       });
       await t
@@ -207,6 +227,56 @@ export function ticketRoutes(deps: AppDeps) {
       await audit(t, auth, 'ticket.note_added', id, { kind: body.data.kind });
     });
     return c.body(null, 201);
+  });
+
+  /** Authors edit their own comments and notes. */
+  app.patch('/:id/notes/:noteId', async (c) => {
+    const auth = requireAuth(c);
+    const body = editNoteSchema.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw badRequest('Write something first.');
+    await tx(deps, auth, async (t) => {
+      const [n] = await t
+        .select()
+        .from(ticketNotes)
+        .where(
+          and(
+            eq(ticketNotes.id, c.req.param('noteId')),
+            eq(ticketNotes.ticketId, c.req.param('id')),
+          ),
+        )
+        .limit(1);
+      if (!n || n.kind === 'state_change') throw notFound('Comment');
+      if (n.authorId !== auth.userId) throw forbidden('You can only edit what you wrote.');
+      await t
+        .update(ticketNotes)
+        .set({ body: body.data.body, editedAt: sql`now()` })
+        .where(eq(ticketNotes.id, n.id));
+      await audit(t, auth, 'ticket.note_edited', n.ticketId, { noteId: n.id, kind: n.kind });
+    });
+    return c.body(null, 204);
+  });
+
+  /** Authors delete their own; admins and heads can remove any shared comment. */
+  app.delete('/:id/notes/:noteId', async (c) => {
+    const auth = requireAuth(c);
+    await tx(deps, auth, async (t) => {
+      const [n] = await t
+        .select()
+        .from(ticketNotes)
+        .where(
+          and(
+            eq(ticketNotes.id, c.req.param('noteId')),
+            eq(ticketNotes.ticketId, c.req.param('id')),
+          ),
+        )
+        .limit(1);
+      if (!n || n.kind === 'state_change') throw notFound('Comment');
+      if (n.authorId !== auth.userId && !canManageTeam(auth.role))
+        throw forbidden('You can only delete what you wrote.');
+      await t.delete(ticketNotes).where(eq(ticketNotes.id, n.id));
+      await audit(t, auth, 'ticket.note_deleted', n.ticketId, { noteId: n.id, kind: n.kind });
+    });
+    return c.body(null, 204);
   });
 
   app.post('/:id/attachments', async (c) => {

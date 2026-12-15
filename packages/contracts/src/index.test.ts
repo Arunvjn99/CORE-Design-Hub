@@ -5,6 +5,7 @@ import {
   daysBetween,
   delayedDays,
   figmaLink,
+  parseAzureLink,
   updateTicketSchema,
 } from './index';
 
@@ -25,10 +26,6 @@ describe('contracts', () => {
     expect(
       azureSettingsInputSchema.safeParse({ ...base, orgUrl: 'https://dev.azure.com/acme' }).success,
     ).toBe(true);
-    expect(
-      azureSettingsInputSchema.safeParse({ ...base, orgUrl: 'https://evil.example.com/acme' })
-        .success,
-    ).toBe(false);
   });
 
   it('rejects leave that ends before it starts', () => {
@@ -52,5 +49,28 @@ describe('contracts', () => {
   it('builds Figma deep links', () => {
     expect(figmaLink('KEY', '12:34')).toBe('https://www.figma.com/design/KEY?node-id=12-34');
     expect(figmaLink('KEY')).toBe('https://www.figma.com/design/KEY');
+  });
+});
+
+describe('parseAzureLink', () => {
+  it('reads org, project and team from a board link', () => {
+    expect(
+      parseAzureLink(
+        'https://dev.azure.com/Congruent-Products/CORE%202.0/_boards/board/t/UX%20Team/Backlog%20items',
+      ),
+    ).toEqual({
+      orgUrl: 'https://dev.azure.com/Congruent-Products',
+      project: 'CORE 2.0',
+      team: 'UX Team',
+    });
+  });
+  it('reads a plain organization link and rejects other sites', () => {
+    expect(parseAzureLink('https://dev.azure.com/acme/')).toEqual({
+      orgUrl: 'https://dev.azure.com/acme',
+      project: null,
+      team: null,
+    });
+    expect(parseAzureLink('https://evil.example.com/acme')).toBeNull();
+    expect(parseAzureLink('CORE 2.0\\UX Team')).toBeNull();
   });
 });

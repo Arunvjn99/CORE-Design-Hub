@@ -18,24 +18,81 @@ const FRAME_TYPES = new Set(['FRAME', 'SECTION', 'COMPONENT', 'COMPONENT_SET']);
 
 export class FigmaError extends Error {}
 
+/** Permissions (scopes) a Figma personal access token needs for the Hub. */
+export const FIGMA_SCOPES_HELP =
+  'In Figma: Settings → Security → Personal access tokens → Generate new token, with read access to ' +
+  '“File content”, “File metadata” and “Projects” (and “Current user”). Paste the new token here.';
+
 async function get(fetchFn: FetchLike, path: string, token: string): Promise<unknown> {
   const res = await fetchFn(`${API}${path}`, {
     redirect: 'error',
     signal: AbortSignal.timeout(30_000),
     headers: { 'x-figma-token': token, accept: 'application/json' },
   });
-  if (res.status === 403 || res.status === 401)
-    throw new FigmaError('The Figma token was refused.');
-  if (res.status === 404) throw new FigmaError('Figma team or file not found.');
+  if (res.status === 403 || res.status === 401) {
+    // Figma explains the refusal in the body, e.g. "Invalid scope(s) ... requires the projects:read scope".
+    const body = (await res.json().catch(() => null)) as { err?: string; message?: string } | null;
+    const why = String(body?.err ?? body?.message ?? '');
+    // Figma lists the token's scopes and then the one it needs: "...requires the projects:read scope".
+    // Figma: "Invalid scope: [...]. This endpoint requires the file_read or files:read or projects:read scope."
+    const needs = why.split(/requires?/i)[1] ?? '';
+    const scope = /projects:read/.test(needs)
+      ? 'projects:read'
+      : (/([a-z_]+:[a-z_]+)/i.exec(needs)?.[1] ?? null);
+    if (scope === 'projects:read')
+      throw new FigmaError(
+        'Your Figma token can’t list team projects (it needs the “Projects: read” permission, which ' +
+          'Figma only offers on some plans). Either create a token with “Projects” read access, or ' +
+          'paste Figma file links instead of the team — file links only need “File content” access.',
+      );
+    if (scope || /scope/i.test(why))
+      throw new FigmaError(
+        `Your Figma token is missing a permission${scope ? ` (${scope})` : ''}. ${FIGMA_SCOPES_HELP}`,
+      );
+    if (path.startsWith('/teams/'))
+      throw new FigmaError(
+        'Figma refused access to this team. Check the team id, and that the token’s owner is a member of the team. ' +
+          FIGMA_SCOPES_HELP,
+      );
+    throw new FigmaError(
+      `The Figma token was refused${why ? ` (${why})` : ''}. ${FIGMA_SCOPES_HELP}`,
+    );
+  }
+  if (res.status === 404)
+    throw new FigmaError(
+      path.startsWith('/teams/')
+        ? 'Figma team not found. Copy the number after /team/ in the team page link.'
+        : 'Figma file not found.',
+    );
   if (res.status === 429)
     throw new FigmaError('Figma rate limit reached; try again in a few minutes.');
   if (!res.ok) throw new FigmaError(`Figma answered ${res.status}.`);
   return res.json();
 }
 
-export async function testFigma(token: string, fetchFn: FetchLike = fetch): Promise<string> {
+/** Checks the token AND the same team access the sync needs, so a passing test means sync works. */
+export async function testFigma(
+  token: string,
+  fetchFn: FetchLike = fetch,
+  teamIds: string[] = [],
+): Promise<string> {
   const me = (await get(fetchFn, '/me', token)) as { handle?: string; email?: string };
-  return `Connected as ${me.handle ?? 'Figma user'}.`;
+  const teams: string[] = [];
+  const { teams: teamOnly, files: fileKeys } = splitSources(teamIds);
+  for (const key of fileKeys) {
+    const f = (await get(fetchFn, `/files/${encodeURIComponent(key)}?depth=1`, token)) as {
+      name?: string;
+    };
+    teams.push(`file “${f.name ?? key}”`);
+  }
+  for (const id of teamOnly) {
+    const t = (await get(fetchFn, `/teams/${encodeURIComponent(id)}/projects`, token)) as {
+      name?: string;
+      projects?: unknown[];
+    };
+    teams.push(`${t.name ?? id} (${String(t.projects?.length ?? 0)} projects)`);
+  }
+  return `Connected as ${me.handle ?? 'Figma user'}.${teams.length ? ` Can read ${teams.join(', ')}.` : ''}`;
 }
 
 interface FigmaNode {
@@ -80,13 +137,44 @@ export function nodesFromDocument(
   return out;
 }
 
+/** Splits saved sources into team ids and file keys ("file:<key>"). */
+export function splitSources(sources: string[]): { teams: string[]; files: string[] } {
+  return {
+    teams: sources.filter((v) => /^\d+$/.test(v)),
+    files: sources.filter((v) => v.startsWith('file:')).map((v) => v.slice(5)),
+  };
+}
+
 export async function indexFigmaTeams(
   token: string,
-  teamIds: string[],
+  sources: string[],
   fetchFn: FetchLike = fetch,
 ): Promise<FigmaIndexItem[]> {
   const items: FigmaIndexItem[] = [];
   let files = 0;
+  const { teams: teamIds, files: fileKeys } = splitSources(sources);
+  // Files pasted directly: only need "File content" access.
+  for (const key of fileKeys) {
+    if (files >= MAX_FILES) return items;
+    const doc = (await get(fetchFn, `/files/${encodeURIComponent(key)}?depth=2`, token)) as {
+      name?: string;
+      thumbnailUrl?: string;
+      lastModified?: string;
+      document?: FigmaNode;
+    };
+    files += 1;
+    const name = doc.name ?? key;
+    items.push({
+      kind: 'file',
+      fileKey: key,
+      nodeId: '',
+      name,
+      path: `Files › ${name}`,
+      thumbnailUrl: doc.thumbnailUrl ?? null,
+      lastModified: doc.lastModified ?? null,
+    });
+    if (doc.document) items.push(...nodesFromDocument(key, name, doc.document));
+  }
   for (const teamId of teamIds) {
     const team = (await get(fetchFn, `/teams/${encodeURIComponent(teamId)}/projects`, token)) as {
       name?: string;

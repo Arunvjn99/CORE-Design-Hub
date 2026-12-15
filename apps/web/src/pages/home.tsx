@@ -23,6 +23,8 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { DesignPulse } from '../components/design-pulse';
+import { InsightsBoard } from '../components/insights';
 import { DueBadge, StateBadge, TicketCard, TicketDrawer } from '../components/tickets';
 import {
   Alert,
@@ -37,6 +39,7 @@ import {
   Stat,
 } from '../components/ui';
 import { errorText } from '../lib/api';
+import { openSignedIn } from '../lib/auth';
 import { shortDate, todayIso, weekday } from '../lib/format';
 import { useMyWork, useTeamDashboard } from '../lib/queries';
 
@@ -86,11 +89,15 @@ export function HomePage({ session }: { session: Session }) {
           )
         }
       />
+      <InsightsBoard onOpen={setOpenId} />
+      <div className="mt-8" />
       {view === 'team' && manager ? (
         <TeamView onOpen={setOpenId} />
       ) : (
         <MyView session={session} onOpen={setOpenId} />
       )}
+      {/* Lowest priority: last on the page, and it only loads when scrolled near. */}
+      <DesignPulse />
       <TicketDrawer id={openId} onClose={() => setOpenId(null)} session={session} />
     </div>
   );
@@ -512,6 +519,11 @@ function ToolTile({
       href={url}
       target="_blank"
       rel="noopener noreferrer"
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        openSignedIn(url);
+      }}
       className={cx(cls, 'hover:-translate-y-0.5 hover:border-line-strong')}
     >
       {inner}

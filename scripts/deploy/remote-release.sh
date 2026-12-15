@@ -43,6 +43,7 @@ dc ps --format 'table {{.Name}}\t{{.Status}}'
 exit_code="$(docker inspect --format '{{.State.ExitCode}}' "$(dc ps -a -q migrate)")"
 [ "$exit_code" = 0 ] || { dc logs migrate | tail -20; die "migration failed"; }
 docker exec core-design-hub-api wget -qO- http://127.0.0.1:3100/api/health; echo
+bash "$APP_DIR/scripts/deploy/connect-analytics.sh"
 
 # Proxy: add our HTTPS site to the shared Caddy once (dry-run first; safe and idempotent).
 if ! bash "$APP_DIR/scripts/deploy/install-edge.sh" --check >/dev/null 2>&1; then

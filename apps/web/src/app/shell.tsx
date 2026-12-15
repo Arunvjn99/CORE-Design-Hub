@@ -1,6 +1,7 @@
 import { canManageTeam, type Session } from '@hub/contracts';
 import { useQueryClient } from '@tanstack/react-query';
 import {
+  BarChart3,
   ArrowUpRight,
   CalendarDays,
   History,
@@ -20,6 +21,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router';
 import { Avatar, cx } from '../components/ui';
 import { api } from '../lib/api';
+import { forgetSupabase, openSignedIn } from '../lib/auth';
 import { keys } from '../lib/queries';
 
 const NAV = [
@@ -27,6 +29,7 @@ const NAV = [
   { to: '/tickets', label: 'Tickets', icon: KanbanSquare },
   { to: '/team', label: 'Team', icon: Users },
   { to: '/leave', label: 'Leave', icon: CalendarDays },
+  { to: '/analytics', label: 'Analytics', icon: BarChart3 },
   { to: '/search', label: 'Search', icon: Search },
 ];
 const ADMIN_NAV = [
@@ -80,6 +83,11 @@ function AppLink({
       href={url}
       target="_blank"
       rel="noopener noreferrer"
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        openSignedIn(url);
+      }}
       className={cx(cls, 'text-text-muted hover:bg-white/8 hover:text-text')}
     >
       {body}
@@ -110,6 +118,7 @@ export function Shell({ session }: { session: Session }) {
 
   async function signOut() {
     await api('POST', '/api/v1/auth/logout').catch(() => undefined);
+    await forgetSupabase();
     queryClient.clear();
     await queryClient.invalidateQueries({ queryKey: keys.session });
   }

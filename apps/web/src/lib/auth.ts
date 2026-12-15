@@ -21,13 +21,16 @@ export async function getSupabase(config: AuthConfig): Promise<SupabaseClient> {
   const key = `${config.supabase.url}|${config.supabase.publishableKey}`;
   if (client && clientKey === key) return client;
   const { createClient } = await import('@supabase/supabase-js');
+  // The Supabase session is kept (and refreshed) so the Hub can sign you straight into
+  // CORE AI Studio and Core Pixel: same account, one sign-in.
   client = createClient(config.supabase.url, config.supabase.publishableKey, {
     auth: {
-      persistSession: false,
-      autoRefreshToken: false,
+      persistSession: true,
+      autoRefreshToken: true,
       detectSessionInUrl: true,
       flowType: 'implicit',
-      storage: memoryStorage(),
+      storageKey: 'core-hub-auth',
+      storage: typeof window !== 'undefined' ? window.localStorage : memoryStorage(),
     },
   });
   clientKey = key;
@@ -44,9 +47,58 @@ export async function signInWithPassword(
   if (error) throw error;
   try {
     await api('POST', '/api/v1/auth/supabase/session', { accessToken: data.session.access_token });
-  } finally {
+  } catch (caught) {
     await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+    throw caught;
   }
+}
+
+/** Ends the kept Supabase session too (on Hub sign-out). */
+export async function forgetSupabase(): Promise<void> {
+  try {
+    const config = await api<AuthConfig>('GET', '/api/v1/auth/config');
+    if (config.supabase) await (await getSupabase(config)).auth.signOut({ scope: 'local' });
+  } catch {
+    /* nothing kept */
+  }
+  window.localStorage.removeItem('core-hub-auth');
+}
+
+/**
+ * Link to another CORE app that signs you in there: a fresh access token rides in the URL
+ * fragment (never sent to any server, and the app removes it from the address bar at once).
+ * Without a kept session the plain link is returned and the app asks you to sign in.
+ */
+export async function signedInLink(url: string): Promise<string> {
+  try {
+    const config = await api<AuthConfig>('GET', '/api/v1/auth/config');
+    if (!config.supabase) return url;
+    const supabase = await getSupabase(config);
+    let { data } = await supabase.auth.getSession();
+    const expiresAt = data.session?.expires_at ?? 0;
+    if (data.session && expiresAt * 1000 - Date.now() < 5 * 60_000)
+      data = (await supabase.auth.refreshSession()).data as typeof data;
+    const token = data.session?.access_token;
+    if (!token) return url;
+    const target = new URL(url);
+    target.hash = `hub_sso=${encodeURIComponent(token)}`;
+    return target.toString();
+  } catch {
+    return url;
+  }
+}
+
+/** Opens a CORE app in a new tab, already signed in when possible. */
+export function openSignedIn(url: string): void {
+  const tab = window.open('', '_blank');
+  if (!tab) {
+    window.location.href = url;
+    return;
+  }
+  tab.opener = null;
+  void signedInLink(url).then((link) => {
+    tab.location.href = link;
+  });
 }
 
 export async function sendPasswordReset(config: AuthConfig, email: string): Promise<void> {
@@ -60,7 +112,6 @@ export async function updatePassword(config: AuthConfig, password: string): Prom
   const supabase = await getSupabase(config);
   const { error } = await supabase.auth.updateUser({ password });
   if (error) throw error;
-  await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
 }
 
 /** Plain-language messages; never shows raw server text. */

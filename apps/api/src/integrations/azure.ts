@@ -22,6 +22,24 @@ export interface AzureWorkItem {
   dueDate: string | null;
   priority: number | null;
   url: string;
+  parentAdoId: number | null;
+  iterationPath: string | null;
+  tags: string[];
+  boardColumn: string | null;
+  severity: string | null;
+  effort: number | null;
+  commentCount: number;
+  createdAt: string | null;
+  activatedAt: string | null;
+  closedAt: string | null;
+  changedAt: string | null;
+}
+
+/** Just enough of a parent work item to label its children (parents may sit outside the area). */
+export interface AzureParent {
+  adoId: number;
+  title: string;
+  workItemType: string | null;
 }
 
 const API = 'api-version=7.1';
@@ -36,6 +54,19 @@ const FIELDS = [
   'Microsoft.VSTS.Scheduling.DueDate',
   'Microsoft.VSTS.Scheduling.TargetDate',
   'Microsoft.VSTS.Common.Priority',
+  'System.Parent',
+  'System.IterationPath',
+  'System.Tags',
+  'System.BoardColumn',
+  'System.CommentCount',
+  'System.CreatedDate',
+  'System.ChangedDate',
+  'Microsoft.VSTS.Common.ActivatedDate',
+  'Microsoft.VSTS.Common.ClosedDate',
+  'Microsoft.VSTS.Common.Severity',
+  'Microsoft.VSTS.Scheduling.StoryPoints',
+  'Microsoft.VSTS.Scheduling.Effort',
+  'Microsoft.VSTS.Scheduling.OriginalEstimate',
 ];
 
 const base = (orgUrl: string) => orgUrl.replace(/\/+$/, '');
@@ -67,6 +98,14 @@ export function hubStateFromAzure(state: string | null): HubState {
 }
 
 const asString = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v : null);
+const asNumber = (v: unknown): number | null => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
+  return Number.isFinite(n) ? n : null;
+};
+const asDate = (v: unknown): string | null => {
+  const s = asString(v);
+  return s && Number.isFinite(Date.parse(s)) ? new Date(s).toISOString() : null;
+};
 
 export function mapWorkItem(raw: unknown, orgUrl: string, project: string): AzureWorkItem | null {
   if (typeof raw !== 'object' || raw === null) return null;
@@ -98,7 +137,62 @@ export function mapWorkItem(raw: unknown, orgUrl: string, project: string): Azur
     dueDate: due ? due.slice(0, 10) : null,
     priority: Number.isInteger(priority) && priority >= 1 && priority <= 4 ? priority : null,
     url: `${base(orgUrl)}/${encodeURIComponent(project)}/_workitems/edit/${id}`,
+    parentAdoId: (() => {
+      const p = asNumber(f['System.Parent']);
+      return p !== null && Number.isInteger(p) && p > 0 ? p : null;
+    })(),
+    iterationPath: asString(f['System.IterationPath']),
+    tags: (asString(f['System.Tags']) ?? '')
+      .split(';')
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .slice(0, 20),
+    boardColumn: asString(f['System.BoardColumn']),
+    severity: asString(f['Microsoft.VSTS.Common.Severity']),
+    effort:
+      asNumber(f['Microsoft.VSTS.Scheduling.StoryPoints']) ??
+      asNumber(f['Microsoft.VSTS.Scheduling.Effort']) ??
+      asNumber(f['Microsoft.VSTS.Scheduling.OriginalEstimate']),
+    commentCount: Math.max(0, Math.trunc(asNumber(f['System.CommentCount']) ?? 0)),
+    createdAt: asDate(f['System.CreatedDate']),
+    activatedAt: asDate(f['Microsoft.VSTS.Common.ActivatedDate']),
+    closedAt: asDate(f['Microsoft.VSTS.Common.ClosedDate']),
+    changedAt: asDate(f['System.ChangedDate']),
   };
+}
+
+/** Title and type of parent items that were not part of the sync (e.g. a Feature in another area). */
+export async function fetchParents(
+  cfg: AzureConfig,
+  ids: number[],
+  fetchFn: FetchLike = fetch,
+): Promise<AzureParent[]> {
+  const out: AzureParent[] = [];
+  for (let i = 0; i < ids.length; i += 200) {
+    const data = (await call(
+      fetchFn,
+      `${base(cfg.orgUrl)}/_apis/wit/workitemsbatch?${API}`,
+      cfg.token,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          ids: ids.slice(i, i + 200),
+          fields: ['System.Id', 'System.Title', 'System.WorkItemType'],
+          errorPolicy: 'Omit',
+        }),
+      },
+    )) as { value?: { id?: number; fields?: Record<string, unknown> }[] };
+    for (const v of data.value ?? []) {
+      const title = asString(v?.fields?.['System.Title']);
+      if (typeof v?.id === 'number' && title)
+        out.push({
+          adoId: v.id,
+          title: title.slice(0, 500),
+          workItemType: asString(v.fields?.['System.WorkItemType']),
+        });
+    }
+  }
+  return out;
 }
 
 async function call(fetchFn: FetchLike, url: string, token: string, init: RequestInit = {}) {
@@ -114,24 +208,64 @@ async function call(fetchFn: FetchLike, url: string, token: string, init: Reques
   });
   if (res.status === 401 || res.status === 203)
     throw new AzureError('The Azure token was refused. Check it has Work Items (Read) access.');
-  if (res.status === 404) throw new AzureError('Azure organization or project not found.');
+  if (res.status === 404)
+    throw new AzureError('Azure organization, project or team not found.', true);
   if (!res.ok) throw new AzureError(`Azure DevOps answered ${res.status}.`);
   return res.json() as Promise<unknown>;
 }
 
-export class AzureError extends Error {}
+export class AzureError extends Error {
+  constructor(
+    message: string,
+    readonly notFound = false,
+  ) {
+    super(message);
+  }
+}
+
+/** Area paths of an Azure DevOps team (the team's "Areas" settings). */
+export async function fetchTeamAreaPaths(
+  cfg: Omit<AzureConfig, 'areaPaths'>,
+  team: string,
+  fetchFn: FetchLike = fetch,
+): Promise<string[]> {
+  let data: { values?: { value?: string }[]; defaultValue?: string };
+  try {
+    data = (await call(
+      fetchFn,
+      `${base(cfg.orgUrl)}/${encodeURIComponent(cfg.project)}/${encodeURIComponent(team)}/_apis/work/teamsettings/teamfieldvalues?${API}`,
+      cfg.token,
+    )) as typeof data;
+  } catch (error) {
+    if (error instanceof AzureError && error.notFound)
+      throw new AzureError(`Team “${team}” was not found in project “${cfg.project}”.`);
+    throw error;
+  }
+  const paths = (data.values ?? []).map((v) => v.value).filter((v): v is string => Boolean(v));
+  if (paths.length === 0 && data.defaultValue) paths.push(data.defaultValue);
+  if (paths.length === 0)
+    throw new AzureError(`Team “${team}” has no area paths set in Azure DevOps.`);
+  return paths;
+}
 
 export async function testAzure(
   cfg: Omit<AzureConfig, 'areaPaths'>,
   fetchFn: FetchLike = fetch,
 ): Promise<string> {
-  const data = (await call(
-    fetchFn,
-    `${base(cfg.orgUrl)}/_apis/projects/${encodeURIComponent(cfg.project)}?${API}`,
-    cfg.token,
-  )) as {
-    name?: string;
-  };
+  let data: { name?: string };
+  try {
+    data = (await call(
+      fetchFn,
+      `${base(cfg.orgUrl)}/_apis/projects/${encodeURIComponent(cfg.project)}?${API}`,
+      cfg.token,
+    )) as { name?: string };
+  } catch (error) {
+    if (error instanceof AzureError && error.notFound)
+      throw new AzureError(
+        `Project “${cfg.project}” was not found in ${cfg.orgUrl}. Use the project name exactly as Azure DevOps shows it (it is in the board link, after the organization).`,
+      );
+    throw error;
+  }
   return `Connected to project “${data.name ?? cfg.project}”.`;
 }
 

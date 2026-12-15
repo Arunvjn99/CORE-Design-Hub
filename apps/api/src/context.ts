@@ -46,7 +46,7 @@ export function requireRole(c: Ctx, ...roles: Role[]): AuthInfo {
 
 /** Org-scoped transaction for the signed-in user. */
 export function tx<T>(deps: AppDeps, auth: AuthInfo, fn: (tx: Tx) => Promise<T>): Promise<T> {
-  return withOrg(deps.db, auth.orgId, fn);
+  return withOrg(deps.db, auth.orgId, fn, auth.userId);
 }
 
 export async function audit(
