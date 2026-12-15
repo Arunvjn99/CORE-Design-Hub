@@ -144,8 +144,8 @@
       "H8-3",
       "D1",
       "Deploy",
-      "First draft live on Hostinger at port 9445 (images shipped over SSH)",
-      "In progress"
+      "First draft live on Hostinger at https://<server>:9445 (images shipped over SSH, release 3ba621b)",
+      "Done"
     ],
     [
       "H9-1",
@@ -334,7 +334,7 @@
       "HT-23",
       "Live",
       "Public HTTPS health, Supabase auth mode and signed-out 401 on the live server",
-      "Planned"
+      "Pass"
     ]
   ],
   "checklist": [
@@ -412,8 +412,8 @@
     [
       "2026-12-15",
       "Deploy",
-      "Ship images to Hostinger, add port 9445 to the shared proxy, smoke test.",
-      "In progress"
+      "Release 3ba621b live on port 9445: health 200, Supabase sign-in mode, signed-out 401; shared proxy patched with backup, other app still 200, AI Studio still 200.",
+      "Done"
     ]
   ],
   "runs": [
@@ -443,6 +443,13 @@
       "Database",
       "RLS as hub_app",
       "0 rows without org / other org; audit_log update+delete denied",
+      "Pass"
+    ],
+    [
+      "2026-12-15",
+      "Live check",
+      "Public HTTPS on port 9445",
+      "health 200, auth mode supabase, session 401, sign-in page renders; AI Studio 200",
       "Pass"
     ]
   ],
