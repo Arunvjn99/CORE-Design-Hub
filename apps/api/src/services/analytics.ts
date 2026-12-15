@@ -36,20 +36,20 @@ export const SOURCE_SQL: Record<AnalyticsApp, string> = {
   ai_studio: `
     with since as (select $1::date as d),
     pages as (
-      select lower(u.email) email, p.created_at::date day, count(*) n
+      select lower(u.email) email, p.created_at::date as day, count(*) n
       from project_pages p join users u on u.id = p.created_by, since
       where p.created_at >= since.d and u.email is not null group by 1, 2),
     gen as (
-      select lower(u.email) email, r.started_at::date day, count(*) n,
+      select lower(u.email) email, r.started_at::date as day, count(*) n,
              sum(r.input_tokens) it, sum(r.output_tokens) ot
       from generation_runs r join users u on u.id = r.started_by, since
       where r.started_at >= since.d and u.email is not null group by 1, 2),
     wf as (
-      select lower(u.email) email, w.created_at::date day, count(*) n, sum(w.cost_usd) cost
+      select lower(u.email) email, w.created_at::date as day, count(*) n, sum(w.cost_usd) cost
       from workflow_runs w join users u on u.id = w.started_by, since
       where w.created_at >= since.d and u.email is not null group by 1, 2),
     keys as (select email, day from pages union select email, day from gen union select email, day from wf)
-    select k.email, k.day::text day,
+    select k.email, k.day::text as day,
            coalesce(pages.n, 0)::int designs,
            (coalesce(gen.n, 0) + coalesce(wf.n, 0))::int runs,
            coalesce(gen.it, 0)::bigint input_tokens,
@@ -65,16 +65,16 @@ export const SOURCE_SQL: Record<AnalyticsApp, string> = {
       from since, usage_events e left join users u on u.id = e.user_id or u.supabase_id = e.user_id
       where e.created_at >= since.d),
     builds as (
-      select email, min(created_at)::date day, screen_id from ev
+      select email, min(created_at)::date as day, screen_id from ev
       where step = 'build' and screen_id is not null group by email, screen_id),
     designs as (select email, day, count(*) n from builds group by 1, 2),
     calls as (
-      select email, created_at::date day, count(*) n,
+      select email, created_at::date as day, count(*) n,
              sum(input_tokens + cache_read_tokens + cache_write_tokens) it,
              sum(output_tokens) ot, sum(cost_usd) cost
       from ev group by 1, 2),
     keys as (select email, day from designs union select email, day from calls)
-    select k.email, k.day::text day, coalesce(designs.n, 0)::int designs,
+    select k.email, k.day::text as day, coalesce(designs.n, 0)::int designs,
            coalesce(calls.n, 0)::int runs, coalesce(calls.it, 0)::bigint input_tokens,
            coalesce(calls.ot, 0)::bigint output_tokens, coalesce(calls.cost, 0)::float8 cost_usd
     from keys k left join designs using (email, day) left join calls using (email, day)`,
