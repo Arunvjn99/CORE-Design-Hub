@@ -40,7 +40,8 @@ async function backgroundSync() {
 }
 let timer: NodeJS.Timeout | undefined;
 if (config.SYNC_EVERY_MINUTES > 0) {
-  setTimeout(() => void backgroundSync(), 30_000).unref();
+  // First run after 90 s: the release script joins the app networks right after start.
+  setTimeout(() => void backgroundSync(), 90_000).unref();
   timer = setInterval(() => void backgroundSync(), config.SYNC_EVERY_MINUTES * 60_000);
   timer.unref();
 }
