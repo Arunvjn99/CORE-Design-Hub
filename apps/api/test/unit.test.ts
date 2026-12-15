@@ -409,9 +409,7 @@ describe('figma errors', () => {
             },
             403,
           );
-    await expect(testFigma('t', fetchFn, ['816975259149640991'])).rejects.toThrow(
-      /missing a permission \(.*:read\).*Projects/,
-    );
+    await expect(testFigma('t', fetchFn, ['816975259149640991'])).rejects.toThrow(/Projects: read/);
     await expect(testFigma('t', fetchFn)).resolves.toBe('Connected as arun.');
   });
   it('explains team access refusals and reports readable teams', async () => {
@@ -425,5 +423,95 @@ describe('figma errors', () => {
     await expect(testFigma('t', ok, ['123456'])).resolves.toBe(
       'Connected as a. Can read UX (2 projects).',
     );
+  });
+});
+
+describe('figma sources', () => {
+  it('reads team ids, team links and file links', async () => {
+    const { parseFigmaSource } = await import('@hub/contracts');
+    expect(parseFigmaSource('816975259149640991')).toBe('816975259149640991');
+    expect(parseFigmaSource('https://www.figma.com/files/team/816975259149640991/project/1')).toBe(
+      '816975259149640991',
+    );
+    expect(
+      parseFigmaSource('https://www.figma.com/design/AbCdEf1234567890xyz/My-File?node-id=1-2'),
+    ).toBe('file:AbCdEf1234567890xyz');
+    expect(parseFigmaSource('https://evil.example/design/AbCdEf1234567890xyz')).toBeNull();
+    expect(parseFigmaSource('hello')).toBeNull();
+  });
+  it('names the scope Figma requires, not the first one listed', async () => {
+    const fetchFn = async (url: string) =>
+      url.endsWith('/me')
+        ? json({ handle: 'a' })
+        : json(
+            {
+              status: 403,
+              err: 'Invalid scope(s): current_user:read, file_content:read. This endpoint requires the projects:read scope',
+            },
+            403,
+          );
+    await expect(testFigma('t', fetchFn, ['816975259149640991'])).rejects.toThrow(
+      /Projects: read.*file links/,
+    );
+  });
+  it('indexes pasted files without listing team projects', async () => {
+    const calls: string[] = [];
+    const fetchFn = async (url: string) => {
+      calls.push(url);
+      return json({
+        name: 'Design',
+        document: {
+          children: [
+            { id: '0:1', name: 'Page', children: [{ id: '1:2', name: 'Home', type: 'FRAME' }] },
+          ],
+        },
+      });
+    };
+    const items = await indexFigmaTeams('t', ['file:AbCdEf1234567890xyz'], fetchFn);
+    expect(items.map((i) => i.kind)).toEqual(['file', 'page', 'frame']);
+    expect(calls.every((u) => u.includes('/files/'))).toBe(true);
+  });
+});
+
+describe('groq model auto-pick', () => {
+  it('picks the best chat model and skips speech/guard models', async () => {
+    const { pickGroqModel } = await import('../src/integrations/groq');
+    const live = [
+      'allam-2-7b',
+      'canopylabs/orpheus-v1-english',
+      'meta-llama/llama-prompt-guard-2-86m',
+      'openai/gpt-oss-120b',
+      'openai/gpt-oss-20b',
+      'openai/gpt-oss-safeguard-20b',
+      'qwen/qwen3.8-27b',
+      'whisper-large-v3',
+    ];
+    expect(pickGroqModel(live)).toBe('openai/gpt-oss-120b');
+    expect(pickGroqModel(['whisper-large-v3', 'qwen/qwen3.8-27b'])).toBe('qwen/qwen3.8-27b');
+    expect(pickGroqModel(['whisper-large-v3'])).toBeNull();
+  });
+  it('re-picks when Groq has retired the saved model', async () => {
+    const { groqChatAuto } = await import('../src/integrations/groq');
+    const picked: string[] = [];
+    const fetchFn = async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/models'))
+        return json({ data: [{ id: 'openai/gpt-oss-20b' }, { id: 'whisper-large-v3' }] });
+      const model = (JSON.parse(String(init?.body)) as { model: string }).model;
+      return model === 'llama-3.3-70b-versatile'
+        ? json({ error: { code: 'model_not_found' } }, 404)
+        : json({ choices: [{ message: { content: 'OK' } }] });
+    };
+    const out = await groqChatAuto(
+      'gsk_x',
+      'llama-3.3-70b-versatile',
+      [{ role: 'user', content: 'hi' }],
+      fetchFn,
+      5,
+      async (m) => {
+        picked.push(m);
+      },
+    );
+    expect(out).toEqual({ text: 'OK', model: 'openai/gpt-oss-20b' });
+    expect(picked).toEqual(['openai/gpt-oss-20b']);
   });
 });

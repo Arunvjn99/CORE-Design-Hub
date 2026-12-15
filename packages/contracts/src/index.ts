@@ -129,10 +129,35 @@ export const ticketSchema = z.object({
   figmaUrl: z.string().nullable(),
   /** Days past the due date for open tickets; 0 when on time or done. */
   delayedDays: z.number().int(),
+  /** Parent work item (Azure "System.Parent"), e.g. the Feature a Product Backlog Item belongs to. */
+  parent: z
+    .object({ adoId: z.number().int(), title: z.string().nullable(), type: z.string().nullable() })
+    .nullable(),
+  /** Child work items synced into the Hub (e.g. the Tasks under a Product Backlog Item). */
+  children: z.object({ total: z.number().int(), done: z.number().int() }),
+  sprint: z.string().nullable(),
+  tags: z.array(z.string()),
+  boardColumn: z.string().nullable(),
+  severity: z.string().nullable(),
+  effort: z.number().nullable(),
+  commentCount: z.number().int(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
 export type Ticket = z.infer<typeof ticketSchema>;
+
+/** Kind of work item: a parent (Epic/Feature), a story (PBI/User Story) or a child (Task/Bug). */
+export function ticketLevel(type: string | null): 'parent' | 'story' | 'child' | 'other' {
+  const t = (type ?? '').toLowerCase();
+  if (t === 'epic' || t === 'feature') return 'parent';
+  if (t === 'product backlog item' || t === 'user story' || t === 'requirement') return 'story';
+  if (t === 'task' || t === 'bug' || t === 'issue') return 'child';
+  return 'other';
+}
+
+/** Last part of an Azure iteration path ("CORE 2.0\\Sprint 42" → "Sprint 42"). */
+export const sprintName = (path: string | null): string | null =>
+  path ? (path.split('\\').filter(Boolean).pop() ?? null) : null;
 
 export const ticketNoteSchema = z.object({
   id: z.uuid(),
@@ -161,6 +186,10 @@ export const ticketDetailSchema = ticketSchema.extend({
   description: z.string().nullable(),
   notes: z.array(ticketNoteSchema),
   attachments: z.array(attachmentSchema),
+  /** The synced child work items (e.g. Tasks under this story), open first. */
+  childItems: z.array(ticketSchema),
+  /** The parent ticket's Hub id when the parent is synced too (to open it). */
+  parentId: z.uuid().nullable(),
 });
 export type TicketDetail = z.infer<typeof ticketDetailSchema>;
 
@@ -280,6 +309,27 @@ export const azureSettingsInputSchema = z
   .strict();
 export type AzureSettingsInput = z.infer<typeof azureSettingsInputSchema>;
 
+/**
+ * One Figma source from what an admin pasted: a team id or team link → "123…", a file/design link →
+ * "file:<key>". File links only need the token's "File content" permission.
+ */
+export function parseFigmaSource(raw: string): string | null {
+  const v = raw.trim();
+  if (/^\d{5,25}$/.test(v)) return v;
+  if (/^file:[A-Za-z0-9]{10,64}$/.test(v)) return v;
+  let url: URL;
+  try {
+    url = new URL(v);
+  } catch {
+    return null;
+  }
+  if (!/(^|\.)figma\.com$/.test(url.hostname)) return null;
+  const team = /\/team\/(\d{5,25})/.exec(url.pathname);
+  if (team?.[1]) return team[1];
+  const file = /\/(?:file|design|proto|board|slides|deck)\/([A-Za-z0-9]{10,64})/.exec(url.pathname);
+  return file?.[1] ? `file:${file[1]}` : null;
+}
+
 export const figmaSettingsInputSchema = z
   .object({
     teamIds: z
@@ -287,10 +337,20 @@ export const figmaSettingsInputSchema = z
         z
           .string()
           .trim()
-          .regex(/^\d{5,25}$/, 'A Figma team id is a long number'),
+          .transform((v, ctx) => {
+            const parsed = parseFigmaSource(v);
+            if (!parsed) {
+              ctx.addIssue({
+                code: 'custom',
+                message: `“${v.slice(0, 60)}” is not a Figma team id, team link or file link`,
+              });
+              return z.NEVER;
+            }
+            return parsed;
+          }),
       )
-      .min(1)
-      .max(10),
+      .min(1, 'Add at least one Figma team or file')
+      .max(30),
     token: z.string().trim().min(20).max(400).optional(),
   })
   .strict();
@@ -319,7 +379,8 @@ export const integrationsSchema = z.object({
     fileCount: z.number().int(),
   }),
   apps: appLinksSchema,
-  groq: z.object({ configured: z.boolean(), model: z.string() }),
+  /** model: the one picked automatically from the models the key can use (null until first use). */
+  groq: z.object({ configured: z.boolean(), model: z.string().nullable() }),
   analytics: z.object({
     sources: z.array(
       z.object({
@@ -337,16 +398,15 @@ export type Integrations = z.infer<typeof integrationsSchema>;
 export const testResultSchema = z.object({ ok: z.boolean(), message: z.string() });
 export type TestResult = z.infer<typeof testResultSchema>;
 
-export const GROQ_MODELS = [
-  'llama-3.3-70b-versatile',
-  'llama-3.1-8b-instant',
-  'openai/gpt-oss-120b',
-] as const;
 export const groqSettingsInputSchema = z
   .object({
     /** Leave out to keep the saved key; null removes it. */
-    apiKey: z.string().trim().min(20).max(200).nullable().optional(),
-    model: z.enum(GROQ_MODELS).optional(),
+    apiKey: z
+      .string()
+      .trim()
+      .regex(/^gsk_[A-Za-z0-9]{20,200}$/, 'A Groq key starts with gsk_ (copy the whole key)')
+      .nullable()
+      .optional(),
   })
   .strict();
 
@@ -568,3 +628,60 @@ export function adviseLeave(input: {
     maxShare >= 0.5 ? 'avoid' : maxShare >= 0.25 || input.dueCount > 0 ? 'caution' : 'good';
   return { verdict, maxShare };
 }
+
+/* ───────── Dashboard insights (visual widgets) ───────── */
+
+export const insightsSchema = z.object({
+  /** The sprint most open tickets are in, with its progress. */
+  sprint: z.object({
+    name: z.string().nullable(),
+    total: z.number().int(),
+    done: z.number().int(),
+    inProgress: z.number().int(),
+    pct: z.number().int(),
+  }),
+  /** Tickets finished per day (last 14 days). */
+  throughput: z.array(z.object({ date: isoDate, done: z.number().int() })),
+  /** Work item types: open and finished in the last 30 days. */
+  typeMix: z.array(z.object({ type: z.string(), open: z.number().int(), done: z.number().int() })),
+  /** Open tickets by Hub state. */
+  stateMix: z.array(z.object({ state: hubStateSchema, count: z.number().int() })),
+  /** Parents (Features / stories) with the most child work, and how much of it is done. */
+  parents: z.array(
+    z.object({
+      id: z.uuid().nullable(),
+      adoId: z.number().int(),
+      title: z.string(),
+      type: z.string().nullable(),
+      total: z.number().int(),
+      done: z.number().int(),
+      url: z.string().nullable(),
+    }),
+  ),
+  team: z.object({
+    size: z.number().int(),
+    available: z.number().int(),
+    away: z.array(userRefSchema),
+    wfh: z.array(userRefSchema),
+  }),
+  /** Average days from start to done, per week (last 8 weeks, oldest first). */
+  cycle: z.object({
+    avgDays: z.number().nullable(),
+    weeks: z.array(z.object({ week: isoDate, avgDays: z.number().nullable() })),
+  }),
+  focus: z.object({
+    overdue: z.number().int(),
+    dueThisWeek: z.number().int(),
+    blocked: z.number().int(),
+    unassigned: z.number().int(),
+  }),
+  /** AI design usage across CORE AI Studio and Core Pixel (last 30 days). */
+  ai: z.object({
+    designs: z.number().int(),
+    runs: z.number().int(),
+    tokens: z.number(),
+    costUsd: z.number(),
+    daily: z.array(z.object({ date: isoDate, designs: z.number().int(), runs: z.number().int() })),
+  }),
+});
+export type Insights = z.infer<typeof insightsSchema>;

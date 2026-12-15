@@ -5,6 +5,7 @@ import {
   type AzureSettingsInput,
   parseAzureLink,
   figmaSettingsInputSchema,
+  parseFigmaSource,
   type Integrations,
   type TestResult,
 } from '@hub/contracts';
@@ -13,7 +14,7 @@ import { Hono } from 'hono';
 import { type AppDeps, type AppEnv, audit, requireRole, tx } from '../context';
 import { figmaItems, integrationSettings } from '../db/schema';
 import { AzureError, fetchTeamAreaPaths, testAzure } from '../integrations/azure';
-import { DEFAULT_GROQ_MODEL, GroqError, groqChat } from '../integrations/groq';
+import { GroqError, detectGroqModel, groqChat } from '../integrations/groq';
 import { sourceUrls } from '../services/analytics';
 import { FigmaError, testFigma } from '../integrations/figma';
 import { decryptSecret, encryptSecret, randomToken } from '../lib/crypto';
@@ -100,7 +101,7 @@ export function integrationRoutes(deps: AppDeps) {
         lastError: s.figmaLastError,
       },
       apps: { aiStudioUrl: s.aiStudioUrl, pixelUrl: s.pixelUrl },
-      groq: { configured: Boolean(s.groqKeyEnc), model: s.groqModel ?? DEFAULT_GROQ_MODEL },
+      groq: { configured: Boolean(s.groqKeyEnc), model: s.groqKeyEnc ? s.groqModel : null },
       analytics: {
         sources: (['ai_studio', 'pixel'] as const).map((app) => ({
           app,
@@ -139,6 +140,15 @@ export function integrationRoutes(deps: AppDeps) {
     const auth = requireRole(c, 'admin');
     const body = groqSettingsInputSchema.safeParse(await c.req.json().catch(() => null));
     if (!body.success) throw badRequest(body.error.issues[0]?.message ?? 'Check the Groq key.');
+    // A new key: check it with Groq and pick the best model it can use, before saving anything.
+    let model: string | null = null;
+    if (body.data.apiKey) {
+      try {
+        model = await detectGroqModel(body.data.apiKey, deps.fetchFn);
+      } catch (error) {
+        throw badRequest(error instanceof GroqError ? error.message : 'Could not reach Groq.');
+      }
+    }
     return c.json(
       await tx(deps, auth, async (t) => {
         await t.insert(integrationSettings).values({ orgId: auth.orgId }).onConflictDoNothing();
@@ -146,38 +156,42 @@ export function integrationRoutes(deps: AppDeps) {
           .update(integrationSettings)
           .set({
             ...(body.data.apiKey !== undefined
-              ? { groqKeyEnc: body.data.apiKey ? encryptSecret(body.data.apiKey, key) : null }
+              ? {
+                  groqKeyEnc: body.data.apiKey ? encryptSecret(body.data.apiKey, key) : null,
+                  groqModel: model,
+                }
               : {}),
-            ...(body.data.model ? { groqModel: body.data.model } : {}),
             updatedAt: sql`now()`,
           })
           .where(eq(integrationSettings.orgId, auth.orgId));
         await audit(t, auth, 'settings.groq_saved', null, {
           keyChanged: body.data.apiKey !== undefined,
           keyRemoved: body.data.apiKey === null,
-          model: body.data.model,
+          model,
         });
         return view(auth.orgId, t);
       }),
     );
   });
 
+  /** Checks the key, picks the best model again (saving it) and sends one short message. */
   app.post('/groq/test', async (c) => {
     const auth = requireRole(c, 'admin');
     const body = groqSettingsInputSchema.safeParse(await c.req.json().catch(() => ({})));
-    if (!body.success) throw badRequest('Check the Groq key.');
-    const saved = await tx(deps, auth, async (t) => {
+    if (!body.success)
+      return c.json({
+        ok: false,
+        message: body.error.issues[0]?.message ?? 'Check the Groq key.',
+      } satisfies TestResult);
+    const savedKey = await tx(deps, auth, async (t) => {
       const [s] = await t.select().from(integrationSettings).limit(1);
-      return {
-        apiKey: s?.groqKeyEnc ? decryptSecret(s.groqKeyEnc, key) : null,
-        model: s?.groqModel ?? DEFAULT_GROQ_MODEL,
-      };
+      return s?.groqKeyEnc ? decryptSecret(s.groqKeyEnc, key) : null;
     });
-    const apiKey = body.data.apiKey ?? saved.apiKey;
-    const model = body.data.model ?? saved.model;
+    const apiKey = body.data.apiKey ?? savedKey;
     if (!apiKey)
       return c.json({ ok: false, message: 'Paste a Groq API key first.' } satisfies TestResult);
     try {
+      const model = await detectGroqModel(apiKey, deps.fetchFn);
       await groqChat(
         apiKey,
         model,
@@ -185,7 +199,18 @@ export function integrationRoutes(deps: AppDeps) {
         deps.fetchFn,
         5,
       );
-      return c.json({ ok: true, message: `Groq answered using ${model}.` } satisfies TestResult);
+      if (!body.data.apiKey)
+        await tx(deps, auth, async (t) => {
+          await t
+            .update(integrationSettings)
+            .set({ groqModel: model, updatedAt: sql`now()` })
+            .where(eq(integrationSettings.orgId, auth.orgId));
+          await audit(t, auth, 'settings.groq_model_picked', null, { model });
+        });
+      return c.json({
+        ok: true,
+        message: `Groq works. Using ${model}, picked automatically for your key.`,
+      } satisfies TestResult);
     } catch (error) {
       return c.json({
         ok: false,
@@ -363,8 +388,9 @@ export function integrationRoutes(deps: AppDeps) {
     const token = (typeof body.token === 'string' && body.token.trim()) || saved.token;
     const typed = Array.isArray(body.teamIds)
       ? body.teamIds
-          .filter((v): v is string => typeof v === 'string' && /^\d{5,25}$/.test(v))
-          .slice(0, 10)
+          .map((v) => (typeof v === 'string' ? parseFigmaSource(v) : null))
+          .filter((v): v is string => v !== null)
+          .slice(0, 30)
       : [];
     const teamIds = typed.length ? typed : saved.teamIds;
     if (!token) throw badRequest('Paste a Figma personal access token.');

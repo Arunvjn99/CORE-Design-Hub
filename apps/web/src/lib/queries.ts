@@ -14,6 +14,7 @@ import type {
   Session,
   Ticket,
   TicketDetail,
+  Insights,
 } from '@hub/contracts';
 import { useQuery } from '@tanstack/react-query';
 import { api, ApiError, get, setCsrfToken } from './api';
@@ -33,7 +34,11 @@ export const keys = {
   advice: (from: string, to: string) => ['leave', 'advice', from, to] as const,
   analytics: (days: number) => ['analytics', days] as const,
   suggestions: ['people', 'suggestions'] as const,
+  insights: ['dashboard', 'insights'] as const,
 };
+
+export const useInsights = () =>
+  useQuery({ queryKey: keys.insights, queryFn: () => get<Insights>('/api/v1/insights') });
 
 export const useLeaveAdvice = (from: string, to: string, enabled: boolean) =>
   useQuery({

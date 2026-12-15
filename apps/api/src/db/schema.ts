@@ -118,6 +118,22 @@ export const tickets = pgTable(
     dueDate: date('due_date', { mode: 'string' }),
     url: text('url'),
     figmaUrl: text('figma_url'),
+    parentAdoId: integer('parent_ado_id'),
+    parentTitle: text('parent_title'),
+    parentType: text('parent_type'),
+    iterationPath: text('iteration_path'),
+    tags: text('tags')
+      .array()
+      .notNull()
+      .default(sql`'{}'`),
+    boardColumn: text('board_column'),
+    severity: text('severity'),
+    effort: numeric('effort', { precision: 8, scale: 2 }),
+    commentCount: integer('comment_count').notNull().default(0),
+    adoCreatedAt: ts('ado_created_at'),
+    activatedAt: ts('activated_at'),
+    closedAt: ts('closed_at'),
+    adoChangedAt: ts('ado_changed_at'),
     startedAt: ts('started_at'),
     doneAt: ts('done_at'),
     createdAt: ts('created_at').notNull().defaultNow(),
@@ -126,6 +142,7 @@ export const tickets = pgTable(
   (t) => [
     uniqueIndex('tickets_org_ado').on(t.orgId, t.adoId),
     index('tickets_org_assignee').on(t.orgId, t.assigneeId),
+    index('tickets_org_parent').on(t.orgId, t.parentAdoId),
     check('tickets_source_check', sql`${t.source} in ('azure','manual')`),
     check(
       'tickets_state_check',

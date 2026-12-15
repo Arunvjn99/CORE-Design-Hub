@@ -22,6 +22,24 @@ export interface AzureWorkItem {
   dueDate: string | null;
   priority: number | null;
   url: string;
+  parentAdoId: number | null;
+  iterationPath: string | null;
+  tags: string[];
+  boardColumn: string | null;
+  severity: string | null;
+  effort: number | null;
+  commentCount: number;
+  createdAt: string | null;
+  activatedAt: string | null;
+  closedAt: string | null;
+  changedAt: string | null;
+}
+
+/** Just enough of a parent work item to label its children (parents may sit outside the area). */
+export interface AzureParent {
+  adoId: number;
+  title: string;
+  workItemType: string | null;
 }
 
 const API = 'api-version=7.1';
@@ -36,6 +54,19 @@ const FIELDS = [
   'Microsoft.VSTS.Scheduling.DueDate',
   'Microsoft.VSTS.Scheduling.TargetDate',
   'Microsoft.VSTS.Common.Priority',
+  'System.Parent',
+  'System.IterationPath',
+  'System.Tags',
+  'System.BoardColumn',
+  'System.CommentCount',
+  'System.CreatedDate',
+  'System.ChangedDate',
+  'Microsoft.VSTS.Common.ActivatedDate',
+  'Microsoft.VSTS.Common.ClosedDate',
+  'Microsoft.VSTS.Common.Severity',
+  'Microsoft.VSTS.Scheduling.StoryPoints',
+  'Microsoft.VSTS.Scheduling.Effort',
+  'Microsoft.VSTS.Scheduling.OriginalEstimate',
 ];
 
 const base = (orgUrl: string) => orgUrl.replace(/\/+$/, '');
@@ -67,6 +98,14 @@ export function hubStateFromAzure(state: string | null): HubState {
 }
 
 const asString = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v : null);
+const asNumber = (v: unknown): number | null => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
+  return Number.isFinite(n) ? n : null;
+};
+const asDate = (v: unknown): string | null => {
+  const s = asString(v);
+  return s && Number.isFinite(Date.parse(s)) ? new Date(s).toISOString() : null;
+};
 
 export function mapWorkItem(raw: unknown, orgUrl: string, project: string): AzureWorkItem | null {
   if (typeof raw !== 'object' || raw === null) return null;
@@ -98,7 +137,62 @@ export function mapWorkItem(raw: unknown, orgUrl: string, project: string): Azur
     dueDate: due ? due.slice(0, 10) : null,
     priority: Number.isInteger(priority) && priority >= 1 && priority <= 4 ? priority : null,
     url: `${base(orgUrl)}/${encodeURIComponent(project)}/_workitems/edit/${id}`,
+    parentAdoId: (() => {
+      const p = asNumber(f['System.Parent']);
+      return p !== null && Number.isInteger(p) && p > 0 ? p : null;
+    })(),
+    iterationPath: asString(f['System.IterationPath']),
+    tags: (asString(f['System.Tags']) ?? '')
+      .split(';')
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .slice(0, 20),
+    boardColumn: asString(f['System.BoardColumn']),
+    severity: asString(f['Microsoft.VSTS.Common.Severity']),
+    effort:
+      asNumber(f['Microsoft.VSTS.Scheduling.StoryPoints']) ??
+      asNumber(f['Microsoft.VSTS.Scheduling.Effort']) ??
+      asNumber(f['Microsoft.VSTS.Scheduling.OriginalEstimate']),
+    commentCount: Math.max(0, Math.trunc(asNumber(f['System.CommentCount']) ?? 0)),
+    createdAt: asDate(f['System.CreatedDate']),
+    activatedAt: asDate(f['Microsoft.VSTS.Common.ActivatedDate']),
+    closedAt: asDate(f['Microsoft.VSTS.Common.ClosedDate']),
+    changedAt: asDate(f['System.ChangedDate']),
   };
+}
+
+/** Title and type of parent items that were not part of the sync (e.g. a Feature in another area). */
+export async function fetchParents(
+  cfg: AzureConfig,
+  ids: number[],
+  fetchFn: FetchLike = fetch,
+): Promise<AzureParent[]> {
+  const out: AzureParent[] = [];
+  for (let i = 0; i < ids.length; i += 200) {
+    const data = (await call(
+      fetchFn,
+      `${base(cfg.orgUrl)}/_apis/wit/workitemsbatch?${API}`,
+      cfg.token,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          ids: ids.slice(i, i + 200),
+          fields: ['System.Id', 'System.Title', 'System.WorkItemType'],
+          errorPolicy: 'Omit',
+        }),
+      },
+    )) as { value?: { id?: number; fields?: Record<string, unknown> }[] };
+    for (const v of data.value ?? []) {
+      const title = asString(v?.fields?.['System.Title']);
+      if (typeof v?.id === 'number' && title)
+        out.push({
+          adoId: v.id,
+          title: title.slice(0, 500),
+          workItemType: asString(v.fields?.['System.WorkItemType']),
+        });
+    }
+  }
+  return out;
 }
 
 async function call(fetchFn: FetchLike, url: string, token: string, init: RequestInit = {}) {

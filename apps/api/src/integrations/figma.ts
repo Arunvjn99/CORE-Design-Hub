@@ -33,7 +33,14 @@ async function get(fetchFn: FetchLike, path: string, token: string): Promise<unk
     // Figma explains the refusal in the body, e.g. "Invalid scope(s) ... requires the projects:read scope".
     const body = (await res.json().catch(() => null)) as { err?: string; message?: string } | null;
     const why = String(body?.err ?? body?.message ?? '');
-    const scope = /scope/i.test(why) ? (why.match(/[a-z_]+:read/i)?.[0] ?? null) : null;
+    // Figma lists the token's scopes and then the one it needs: "...requires the projects:read scope".
+    const scope = /requires? (?:the )?([a-z_]+:[a-z_]+)/i.exec(why)?.[1] ?? null;
+    if (scope === 'projects:read')
+      throw new FigmaError(
+        'Your Figma token can’t list team projects (it needs the “Projects: read” permission, which ' +
+          'Figma only offers on some plans). Either create a token with “Projects” read access, or ' +
+          'paste Figma file links instead of the team — file links only need “File content” access.',
+      );
     if (scope || /scope/i.test(why))
       throw new FigmaError(
         `Your Figma token is missing a permission${scope ? ` (${scope})` : ''}. ${FIGMA_SCOPES_HELP}`,
@@ -67,7 +74,14 @@ export async function testFigma(
 ): Promise<string> {
   const me = (await get(fetchFn, '/me', token)) as { handle?: string; email?: string };
   const teams: string[] = [];
-  for (const id of teamIds) {
+  const { teams: teamOnly, files: fileKeys } = splitSources(teamIds);
+  for (const key of fileKeys) {
+    const f = (await get(fetchFn, `/files/${encodeURIComponent(key)}?depth=1`, token)) as {
+      name?: string;
+    };
+    teams.push(`file “${f.name ?? key}”`);
+  }
+  for (const id of teamOnly) {
     const t = (await get(fetchFn, `/teams/${encodeURIComponent(id)}/projects`, token)) as {
       name?: string;
       projects?: unknown[];
@@ -119,13 +133,44 @@ export function nodesFromDocument(
   return out;
 }
 
+/** Splits saved sources into team ids and file keys ("file:<key>"). */
+export function splitSources(sources: string[]): { teams: string[]; files: string[] } {
+  return {
+    teams: sources.filter((v) => /^\d+$/.test(v)),
+    files: sources.filter((v) => v.startsWith('file:')).map((v) => v.slice(5)),
+  };
+}
+
 export async function indexFigmaTeams(
   token: string,
-  teamIds: string[],
+  sources: string[],
   fetchFn: FetchLike = fetch,
 ): Promise<FigmaIndexItem[]> {
   const items: FigmaIndexItem[] = [];
   let files = 0;
+  const { teams: teamIds, files: fileKeys } = splitSources(sources);
+  // Files pasted directly: only need "File content" access.
+  for (const key of fileKeys) {
+    if (files >= MAX_FILES) return items;
+    const doc = (await get(fetchFn, `/files/${encodeURIComponent(key)}?depth=2`, token)) as {
+      name?: string;
+      thumbnailUrl?: string;
+      lastModified?: string;
+      document?: FigmaNode;
+    };
+    files += 1;
+    const name = doc.name ?? key;
+    items.push({
+      kind: 'file',
+      fileKey: key,
+      nodeId: '',
+      name,
+      path: `Files › ${name}`,
+      thumbnailUrl: doc.thumbnailUrl ?? null,
+      lastModified: doc.lastModified ?? null,
+    });
+    if (doc.document) items.push(...nodesFromDocument(key, name, doc.document));
+  }
   for (const teamId of teamIds) {
     const team = (await get(fetchFn, `/teams/${encodeURIComponent(teamId)}/projects`, token)) as {
       name?: string;

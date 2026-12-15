@@ -1,10 +1,4 @@
-import {
-  APP_NAMES,
-  GROQ_MODELS,
-  type Integrations,
-  type Session,
-  type TestResult,
-} from '@hub/contracts';
+import { APP_NAMES, type Integrations, type Session, type TestResult } from '@hub/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   BarChart3,
@@ -29,7 +23,6 @@ import {
   FigmaIcon,
   Input,
   PageHeader,
-  Select,
   Spinner,
   Textarea,
 } from '../components/ui';
@@ -362,7 +355,11 @@ function CopyRow({ label, value }: { label: string; value: string }) {
 function FigmaCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) {
   const f = data.figma;
   const refresh = useRefresh();
-  const [teams, setTeams] = useState(f.teamIds.join(', '));
+  const [teams, setTeams] = useState(
+    f.teamIds
+      .map((v) => (v.startsWith('file:') ? `https://www.figma.com/design/${v.slice(5)}` : v))
+      .join(', '),
+  );
   const [token, setToken] = useState('');
   const teamIds = () =>
     teams
@@ -419,8 +416,8 @@ function FigmaCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) 
           <Alert>{errorText(save.error ?? test.error ?? sync.error)}</Alert>
         )}
         <Field
-          label="Team ids"
-          hint="The number in figma.com/files/team/<id>/… Separate several with commas."
+          label="Teams or files"
+          hint="Paste a team link (or its number), or links to Figma files. Separate several with commas or spaces. File links work even if your token has no “Projects” access."
         >
           {(id, d) => (
             <Input
@@ -536,8 +533,7 @@ function AppsCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) {
 function GroqCard({ data }: { data: Integrations }) {
   const refresh = useRefresh();
   const [apiKey, setApiKey] = useState('');
-  const [model, setModel] = useState(data.groq.model);
-  const body = () => ({ ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}), model });
+  const body = () => (apiKey.trim() ? { apiKey: apiKey.trim() } : {});
   const save = useMutation({
     mutationFn: () => api<Integrations>('PUT', '/api/v1/integrations/groq', body()),
     onSuccess: () => {
@@ -584,22 +580,19 @@ function GroqCard({ data }: { data: Integrations }) {
           placeholder="gsk_…"
           onRemove={() => removeKey.mutateAsync()}
         />
-        <Field label="Model" hint="70B is the most accurate; 8B is the fastest">
-          {(id, d) => (
-            <Select
-              id={id}
-              aria-describedby={d}
-              value={model}
-              onChange={(e) => setModel(e.target.value as typeof model)}
-            >
-              {GROQ_MODELS.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
+        {data.groq.configured && (
+          <p className="flex items-center gap-2 text-sm text-text-muted">
+            <Sparkles className="size-4 text-accent" aria-hidden />
+            {data.groq.model ? (
+              <span>
+                Model <b className="text-text">{data.groq.model}</b>, picked automatically from the
+                models your key can use. It switches by itself if Groq retires it.
+              </span>
+            ) : (
+              <span>The best model for your key is picked automatically on first use.</span>
+            )}
+          </p>
+        )}
         {(save.error ?? removeKey.error) && (
           <Alert>{errorText(save.error ?? removeKey.error)}</Alert>
         )}

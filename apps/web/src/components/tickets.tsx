@@ -6,11 +6,19 @@ import {
   type Session,
   type Ticket,
   type TicketDetail,
+  ticketLevel,
 } from '@hub/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   AlarmClock,
   ArrowUpRight,
+  BookOpen,
+  Bug,
+  CornerDownRight,
+  GitBranch,
+  Layers,
+  ListChecks,
+  MessageSquare,
   CalendarClock,
   FileText,
   Lock,
@@ -38,6 +46,7 @@ import {
   Spinner,
   Textarea,
 } from './ui';
+import { Progress } from './widgets';
 
 export function StateBadge({ state }: { state: HubState }) {
   return <Badge tone={STATE_TONE[state]}>{HUB_STATE_LABEL[state]}</Badge>;
@@ -61,6 +70,33 @@ export function DueBadge({
       <CalendarClock className="size-3" aria-hidden />
       {shortDate(ticket.dueDate)}
     </Badge>
+  );
+}
+
+/** Work item type with its level: parent (Epic/Feature), story (PBI) or child (Task/Bug). */
+export function TypeBadge({ type, small }: { type: string | null; small?: boolean }) {
+  if (!type) return null;
+  const level = ticketLevel(type);
+  const bug = type.toLowerCase() === 'bug';
+  const look = bug
+    ? { cls: 'bg-accent-3/15 text-accent-3', Icon: Bug }
+    : level === 'parent'
+      ? { cls: 'bg-accent/15 text-accent', Icon: Layers }
+      : level === 'story'
+        ? { cls: 'bg-accent-2/15 text-accent-2', Icon: BookOpen }
+        : { cls: 'bg-line text-text-muted', Icon: ListChecks };
+  return (
+    <span
+      className={cx(
+        'inline-flex max-w-full items-center gap-1 rounded-md font-medium',
+        small ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-xs',
+        look.cls,
+      )}
+      title={level === 'parent' ? 'Parent item' : level === 'child' ? 'Child item' : type}
+    >
+      <look.Icon className={small ? 'size-3' : 'size-3.5'} aria-hidden />
+      <span className="truncate">{type}</span>
+    </span>
   );
 }
 
@@ -89,10 +125,30 @@ export function TicketCard({
     >
       <div className="mb-2 flex items-center gap-2 text-[11px] text-text-faint">
         {ticket.adoId ? <span className="font-mono">#{ticket.adoId}</span> : <span>Hub</span>}
-        {ticket.workItemType && <span className="truncate">· {ticket.workItemType}</span>}
+        <TypeBadge type={ticket.workItemType} small />
         {ticket.priority && <span className="ml-auto font-medium">P{ticket.priority}</span>}
       </div>
       <div className="line-clamp-2 text-sm leading-snug font-medium">{ticket.title}</div>
+      {ticket.parent && (
+        <div className="mt-1.5 flex items-center gap-1 truncate text-[11px] text-text-faint">
+          <CornerDownRight className="size-3 shrink-0" aria-hidden />
+          <span className="truncate">
+            {ticket.parent.type ?? 'Parent'} #{ticket.parent.adoId}
+            {ticket.parent.title ? ` · ${ticket.parent.title}` : ''}
+          </span>
+        </div>
+      )}
+      {ticket.children.total > 0 && (
+        <div className="mt-2 flex items-center gap-2">
+          <GitBranch className="size-3 shrink-0 text-text-faint" aria-hidden />
+          <div className="flex-1">
+            <Progress value={ticket.children.done} max={ticket.children.total} hue="cyan" />
+          </div>
+          <span className="text-[11px] text-text-faint tabular-nums">
+            {ticket.children.done}/{ticket.children.total}
+          </span>
+        </div>
+      )}
       <div className="mt-3 flex items-center gap-2">
         {ticket.assignee ? (
           <Avatar id={ticket.assignee.id} name={ticket.assignee.name} size={22} />
@@ -124,7 +180,7 @@ export function useTicketRefresh() {
 }
 
 export function TicketDrawer({
-  id,
+  id: openId,
   onClose,
   session,
 }: {
@@ -132,6 +188,10 @@ export function TicketDrawer({
   onClose: () => void;
   session: Session;
 }) {
+  // Moving to a parent or child inside the drawer; reset whenever another ticket is opened.
+  const [jump, setJump] = useState<{ from: string | null; to: string } | null>(null);
+  const id = jump && jump.from === openId ? jump.to : openId;
+  const goTo = (to: string) => setJump({ from: openId, to });
   const ticket = useTicket(id);
   const people = usePeople();
   const refresh = useTicketRefresh();
@@ -171,12 +231,22 @@ export function TicketDrawer({
       {t && (
         <div className="space-y-6">
           <AiSummary ticketId={t.id} />
+          <Hierarchy t={t} onOpen={goTo} />
           <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
             <StateBadge state={t.hubState} />
             <DueBadge ticket={t} />
             {t.adoId && <span className="font-mono">#{t.adoId}</span>}
-            {t.workItemType && <span>{t.workItemType}</span>}
+            <TypeBadge type={t.workItemType} />
             {t.adoState && <Badge>ADO: {t.adoState}</Badge>}
+            {t.sprint && <Badge>{t.sprint}</Badge>}
+            {t.boardColumn && t.boardColumn !== t.adoState && <Badge>Board: {t.boardColumn}</Badge>}
+            {t.severity && <Badge tone="danger">{t.severity}</Badge>}
+            {t.effort !== null && <Badge>Effort {t.effort}</Badge>}
+            {t.commentCount > 0 && (
+              <span className="inline-flex items-center gap-1" title="Comments in Azure">
+                <MessageSquare className="size-3.5" aria-hidden /> {t.commentCount}
+              </span>
+            )}
             {t.url && (
               <a
                 href={t.url}
@@ -745,6 +815,82 @@ function TaskDiscussion({
           })}
         </ol>
       </div>
+    </div>
+  );
+}
+
+/** Parent above, children below, so a story's tasks (or a feature's stories) are one click away. */
+function Hierarchy({ t, onOpen }: { t: TicketDetail; onOpen: (id: string) => void }) {
+  if (!t.parent && t.childItems.length === 0) return null;
+  const parentUrl =
+    t.parent && t.url ? t.url.replace(/\/edit\/\d+$/, `/edit/${String(t.parent.adoId)}`) : null;
+  const done = t.childItems.filter((c) => c.hubState === 'done').length;
+  return (
+    <div className="glass space-y-3 !rounded-2xl p-4">
+      {t.parent && (
+        <div>
+          <div className="mb-1.5 text-[11px] font-semibold tracking-wide text-text-muted uppercase">
+            Parent
+          </div>
+          {t.parentId ? (
+            <button
+              type="button"
+              onClick={() => t.parentId && onOpen(t.parentId)}
+              className="flex w-full items-center gap-2 rounded-xl p-2 text-left text-sm transition hover:bg-line/60"
+            >
+              <TypeBadge type={t.parent.type} small />
+              <span className="font-mono text-xs text-text-faint">#{t.parent.adoId}</span>
+              <span className="flex-1 truncate font-medium">{t.parent.title ?? 'Parent item'}</span>
+            </button>
+          ) : (
+            <a
+              href={parentUrl ?? undefined}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-2 rounded-xl p-2 text-sm transition hover:bg-line/60"
+              title="Not in the design area — opens in Azure DevOps"
+            >
+              <TypeBadge type={t.parent.type} small />
+              <span className="font-mono text-xs text-text-faint">#{t.parent.adoId}</span>
+              <span className="flex-1 truncate font-medium">{t.parent.title ?? 'Parent item'}</span>
+              <ArrowUpRight className="size-3.5 text-text-faint" aria-hidden />
+            </a>
+          )}
+        </div>
+      )}
+      {t.childItems.length > 0 && (
+        <div>
+          <div className="mb-2 flex items-center gap-2 text-[11px] font-semibold tracking-wide text-text-muted uppercase">
+            Children
+            <span className="ml-auto font-normal normal-case tabular-nums">
+              {done}/{t.childItems.length} done
+            </span>
+          </div>
+          <Progress value={done} max={t.childItems.length} hue="cyan" />
+          <ul className="mt-2 space-y-0.5">
+            {t.childItems.map((c) => (
+              <li key={c.id}>
+                <button
+                  type="button"
+                  onClick={() => onOpen(c.id)}
+                  className="flex w-full items-center gap-2 rounded-xl p-2 text-left text-sm transition hover:bg-line/60"
+                >
+                  <TypeBadge type={c.workItemType} small />
+                  <span
+                    className={cx(
+                      'flex-1 truncate',
+                      c.hubState === 'done' && 'text-text-faint line-through',
+                    )}
+                  >
+                    {c.title}
+                  </span>
+                  <StateBadge state={c.hubState} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

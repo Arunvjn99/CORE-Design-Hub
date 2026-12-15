@@ -374,16 +374,21 @@ ok(
     403,
   'a member cannot set the Groq key',
 );
-const groq = await admin.call('PUT', '/api/v1/integrations/groq', {
+const badKey = await admin.call('PUT', '/api/v1/integrations/groq', {
   apiKey: 'gsk_' + 'k'.repeat(40),
-  model: 'llama-3.1-8b-instant',
 });
 ok(
-  groq.status === 200 &&
-    groq.data.groq.configured &&
-    groq.data.groq.model === 'llama-3.1-8b-instant' &&
-    !JSON.stringify(groq.data).includes('k'.repeat(40)),
-  'admin saves the Groq key; it is never returned',
+  badKey.status === 400 && !JSON.stringify(badKey.data).includes('k'.repeat(40)),
+  'a key Groq refuses is not saved (checked with Groq first)',
+);
+ok(
+  (await admin.call('PUT', '/api/v1/integrations/groq', { apiKey: 'not-a-groq-key-at-all-123' }))
+    .status === 400,
+  'a key that is not a Groq key is rejected',
+);
+ok(
+  (await admin.call('GET', '/api/v1/integrations')).data.groq.configured === false,
+  'no Groq key is saved after the rejected attempts',
 );
 ok(
   (await admin.call('PUT', '/api/v1/integrations/groq', { apiKey: null })).data.groq.configured ===

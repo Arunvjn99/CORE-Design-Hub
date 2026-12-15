@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { InsightsBoard } from '../components/insights';
 import { DueBadge, StateBadge, TicketCard, TicketDrawer } from '../components/tickets';
 import {
   Alert,
@@ -87,6 +88,8 @@ export function HomePage({ session }: { session: Session }) {
           )
         }
       />
+      <InsightsBoard onOpen={setOpenId} />
+      <div className="mt-8" />
       {view === 'team' && manager ? (
         <TeamView onOpen={setOpenId} />
       ) : (

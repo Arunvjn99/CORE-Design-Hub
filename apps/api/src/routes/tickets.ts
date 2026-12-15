@@ -9,7 +9,7 @@ import {
   ticketListQuerySchema,
   updateTicketSchema,
 } from '@hub/contracts';
-import { and, desc, eq, ilike, isNull, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, isNull, or, type SQL, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { type AppDeps, type AppEnv, type AuthInfo, audit, requireAuth, tx } from '../context';
 import type { Tx } from '../db/client';
@@ -115,9 +115,24 @@ export function ticketRoutes(deps: AppDeps) {
         .innerJoin(users, eq(users.id, attachments.uploadedBy))
         .where(eq(attachments.ticketId, id))
         .orderBy(desc(attachments.createdAt));
+      const kids = row.adoId
+        ? await selectTickets(t)
+            .where(eq(tickets.parentAdoId, row.adoId))
+            .orderBy(sql`${tickets.hubState} = 'done'`, asc(tickets.adoId))
+            .limit(100)
+        : [];
+      const [parentRow] = row.parentAdoId
+        ? await t
+            .select({ id: tickets.id })
+            .from(tickets)
+            .where(eq(tickets.adoId, row.parentAdoId))
+            .limit(1)
+        : [];
       return {
         ...toTicket(row, deps.today()),
         description: row.description,
+        childItems: kids.map((k) => toTicket(k, deps.today())),
+        parentId: parentRow?.id ?? null,
         notes: notes.map(({ n, authorName }) => ({
           id: n.id,
           author: { id: n.authorId, name: authorName },

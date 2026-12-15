@@ -5,6 +5,7 @@ import {
   type HubState,
   type Session,
   type Ticket,
+  ticketLevel,
 } from '@hub/contracts';
 import { useMutation } from '@tanstack/react-query';
 import { KanbanSquare, LayoutList, Plus, Search } from 'lucide-react';
@@ -85,7 +86,12 @@ export function TicketsPage({ session }: { session: Session }) {
 
   const canMove = (t: Ticket) => manager || !t.assignee || t.assignee.id === session.user.id;
   const columns = hubStates.filter((s) => !filter['state'] || s === filter['state']);
-  const list = tickets.data ?? [];
+  const [level, setLevel] = useState<'all' | 'parent' | 'story' | 'child'>('all');
+  const list = (tickets.data ?? []).filter((t) => {
+    if (level === 'all') return true;
+    const l = ticketLevel(t.workItemType);
+    return level === 'child' ? l === 'child' || l === 'other' : l === level;
+  });
 
   return (
     <div className="fade-in">
@@ -132,6 +138,34 @@ export function TicketsPage({ session }: { session: Session }) {
       />
 
       <div className="glass mb-5 flex flex-wrap items-center gap-3 !rounded-2xl p-3">
+        <div
+          className="flex gap-1 rounded-xl bg-line/50 p-1"
+          role="tablist"
+          aria-label="Work item level"
+        >
+          {(
+            [
+              ['all', 'All'],
+              ['parent', 'Features'],
+              ['story', 'Stories'],
+              ['child', 'Tasks & bugs'],
+            ] as const
+          ).map(([v, label]) => (
+            <button
+              key={v}
+              type="button"
+              role="tab"
+              aria-selected={level === v}
+              onClick={() => setLevel(v)}
+              className={cx(
+                'rounded-lg px-3 py-1.5 text-sm transition',
+                level === v ? 'bg-brand text-white' : 'text-text-muted hover:text-text',
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <form
           className="relative min-w-56 flex-1"
           onSubmit={(e) => {

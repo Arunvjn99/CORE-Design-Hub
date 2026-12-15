@@ -258,6 +258,41 @@
       "SSO",
       "Hub opens CORE AI Studio and Core Pixel already signed in (receivers deployed in both apps)",
       "Done"
+    ],
+    [
+      "H11-1",
+      "Azure details",
+      "Sync parent/child (System.Parent), sprint, tags, board column, severity, effort, comment count, Azure dates; parent titles fetched when outside the area",
+      "Claude",
+      "Done"
+    ],
+    [
+      "H11-2",
+      "Tickets hierarchy",
+      "Type badges (Feature / Story / Task / Bug), parent line + child progress on cards, hierarchy panel in the drawer, level filter",
+      "Claude",
+      "Done"
+    ],
+    [
+      "H11-3",
+      "Visual dashboard",
+      "Sprint ring + 14-day capsule bars, Deadlines / Team today / Cycle time / AI designs tiles, work-mix donut, parents in flight",
+      "Claude",
+      "Done"
+    ],
+    [
+      "H11-4",
+      "Figma sources",
+      "Accept team links, team ids and file links (file links need only File content access); exact missing permission",
+      "Claude",
+      "Done"
+    ],
+    [
+      "H11-5",
+      "Groq auto model",
+      "Pick the best chat model from the key's models; re-pick automatically when Groq retires one; key checked before saving",
+      "Claude",
+      "Done"
     ]
   ],
   "tests": [
@@ -458,6 +493,30 @@
       "Settings",
       "Saved tokens show Replace / Remove (Azure, Figma, Groq); admin-only removal endpoint; checked in the browser",
       "Pass"
+    ],
+    [
+      "HT-34",
+      "Hierarchy",
+      "Sample Feature → stories → tasks: card progress, drawer parent/children, jump to parent (browser)",
+      "Pass"
+    ],
+    [
+      "HT-35",
+      "Dashboard",
+      "Insights endpoint + widgets render (browser), palette validated dark+light",
+      "Pass"
+    ],
+    [
+      "HT-36",
+      "Groq",
+      "Auto-pick skips speech/guard models; retired model triggers re-pick; bad keys never saved",
+      "Pass"
+    ],
+    [
+      "HT-37",
+      "Figma",
+      "Team/file link parsing; file-only indexing; required-scope message",
+      "Pass"
     ]
   ],
   "checklist": [
@@ -573,6 +632,12 @@
       "Feature",
       "Settings: Replace and Remove buttons for saved Azure, Figma and Groq tokens (with show/hide while pasting).",
       "Done"
+    ],
+    [
+      "2026-12-15",
+      "Feature",
+      "Parent/child tickets, visual dashboard, Figma file links, Groq automatic model.",
+      "Done"
     ]
   ],
   "runs": [
@@ -652,6 +717,22 @@
       "Claude",
       "Hub now shows Figma’s exact reason and Test checks the team too; owner creates a token with File content, File metadata, Projects read",
       "Fixed (owner action needed)"
+    ],
+    [
+      "HI-06",
+      "Groq answers failed (502)",
+      "Saved model llama-3.3-70b-versatile was retired by Groq (404 model_not_found)",
+      "Claude",
+      "Model now auto-picked from the key's live model list and re-picked on retirement",
+      "Fixed"
+    ],
+    [
+      "HI-07",
+      "Figma save rejected (400) / wrong permission named",
+      "Team field accepted only bare numbers; error named the first listed scope instead of the required one",
+      "Claude",
+      "Accepts links incl. file links; names the required scope",
+      "Fixed"
     ]
   ]
 }

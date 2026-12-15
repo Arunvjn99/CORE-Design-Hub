@@ -4,7 +4,7 @@ import { Hono } from 'hono';
 import { type AppDeps, type AppEnv, type AuthInfo, audit, requireAuth, tx } from '../context';
 import type { Tx } from '../db/client';
 import { figmaItems, integrationSettings, leaves, ticketNotes, tickets, users } from '../db/schema';
-import { DEFAULT_GROQ_MODEL, GUARD, GroqError, dataBlock, groqChat } from '../integrations/groq';
+import { GUARD, GroqError, dataBlock, groqChatAuto } from '../integrations/groq';
 import { decryptSecret } from '../lib/crypto';
 import { ApiError, badRequest, notFound } from '../lib/errors';
 
@@ -47,13 +47,19 @@ export function aiRoutes(deps: AppDeps) {
         'AI is not set up yet. Ask an admin to add a Groq API key in Settings.',
         'AI_OFF',
       );
-    return { apiKey: decryptSecret(s.groqKeyEnc, key), model: s.groqModel ?? DEFAULT_GROQ_MODEL };
+    return { apiKey: decryptSecret(s.groqKeyEnc, key), model: s.groqModel };
   }
 
-  async function ask(auth: AuthInfo, apiKey: string, model: string, system: string, data: string) {
+  async function ask(
+    auth: AuthInfo,
+    apiKey: string,
+    model: string | null,
+    system: string,
+    data: string,
+  ) {
     limit(auth.userId);
     try {
-      return await groqChat(
+      const out = await groqChatAuto(
         apiKey,
         model,
         [
@@ -61,7 +67,21 @@ export function aiRoutes(deps: AppDeps) {
           { role: 'user', content: dataBlock(data) },
         ],
         deps.fetchFn,
+        600,
+        // Groq retired the saved model (or none was saved): remember the one picked automatically.
+        (picked) =>
+          tx(deps, auth, async (t) => {
+            await t
+              .update(integrationSettings)
+              .set({ groqModel: picked, updatedAt: sql`now()` })
+              .where(eq(integrationSettings.orgId, auth.orgId));
+            await audit(t, auth, 'settings.groq_model_picked', null, {
+              model: picked,
+              from: model,
+            });
+          }),
       );
+      return out.text;
     } catch (error) {
       if (error instanceof GroqError) throw new ApiError(502, 'AI_FAILED', error.message);
       throw error;
