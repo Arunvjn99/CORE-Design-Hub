@@ -440,6 +440,12 @@
       "SSO",
       "Both apps serve the hub_sso receiver (live bundles checked); AI Studio receiver unit tests (3) + smoke test pass; all three apps answer 200",
       "Pass"
+    ],
+    [
+      "HT-31",
+      "Analytics",
+      "Core Pixel user context: isolation test + 3 parallel requests through its real Express keep their own user",
+      "Pass"
     ]
   ],
   "checklist": [
@@ -537,6 +543,12 @@
       "Deploy",
       "Analytics connected (read-only roles in AI Studio and Core Pixel DBs). SSO receivers live in AI Studio (from 6bc8132, PR #10) and Core Pixel (PR #1).",
       "Done"
+    ],
+    [
+      "2026-12-15",
+      "Fix",
+      "Core Pixel records who made each AI call (request context → usage_events.user_id). Applied on server, rebuilt; PR #1 updated.",
+      "Done"
     ]
   ],
   "runs": [
@@ -606,8 +618,8 @@
       "Core Pixel does not record who made each AI call",
       "usage_events.user_id is empty, so Pixel usage can’t be credited to a person.",
       "Claude",
-      "Shown as “Not recorded”; fix needs a small change in Core Pixel to save the user id",
-      "Open"
+      "Core Pixel now records the signed-in user on every AI call (from today; older calls stay “Not recorded”)",
+      "Fixed"
     ]
   ]
 }
