@@ -12,6 +12,7 @@ import { MAX_UPLOAD_BYTES } from './lib/storage';
 import { aiRoutes } from './routes/ai';
 import { analyticsRoutes } from './routes/analytics';
 import { insightsRoutes } from './routes/insights';
+import { pulseRoutes } from './routes/pulse';
 import { authRoutes, loadAuth, SESSION_COOKIE } from './routes/auth';
 import { dashboardRoutes } from './routes/dashboard';
 import { integrationRoutes } from './routes/integrations';
@@ -92,6 +93,7 @@ export function createApp(deps: AppDeps) {
   v1.route('/ai', aiRoutes(deps));
   v1.route('/analytics', analyticsRoutes(deps));
   v1.route('/insights', insightsRoutes(deps));
+  v1.route('/pulse', pulseRoutes(deps));
   v1.route('/audit', auditRoutes(deps));
   v1.route('/hooks', hookRoutes(deps));
   app.route('/api/v1', v1);

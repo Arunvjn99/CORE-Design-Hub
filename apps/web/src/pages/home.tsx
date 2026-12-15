@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { DesignPulse } from '../components/design-pulse';
 import { InsightsBoard } from '../components/insights';
 import { DueBadge, StateBadge, TicketCard, TicketDrawer } from '../components/tickets';
 import {
@@ -95,6 +96,8 @@ export function HomePage({ session }: { session: Session }) {
       ) : (
         <MyView session={session} onOpen={setOpenId} />
       )}
+      {/* Lowest priority: last on the page, and it only loads when scrolled near. */}
+      <DesignPulse />
       <TicketDrawer id={openId} onClose={() => setOpenId(null)} session={session} />
     </div>
   );

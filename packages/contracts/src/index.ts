@@ -685,3 +685,46 @@ export const insightsSchema = z.object({
   }),
 });
 export type Insights = z.infer<typeof insightsSchema>;
+
+/* ───────── Design pulse (daily trends, case studies, fact, team challenge) ───────── */
+
+export const pulseKindSchema = z.enum(['trend', 'case_study', 'research', 'ai', 'tech']);
+export type PulseKind = z.infer<typeof pulseKindSchema>;
+export const PULSE_KIND_LABEL: Record<PulseKind, string> = {
+  trend: 'Design trend',
+  case_study: 'Case study',
+  research: 'UX research',
+  ai: 'AI',
+  tech: 'Tech',
+};
+
+export const pulseItemSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  url: z.string(),
+  source: z.string(),
+  kind: pulseKindSchema,
+  publishedAt: z.string().nullable(),
+  /** Same-origin image URL (the Hub relays article thumbnails), or null. */
+  image: z.string().nullable(),
+  summary: z.string().nullable(),
+});
+export type PulseItem = z.infer<typeof pulseItemSchema>;
+
+export const pulseSchema = z.object({
+  highlights: z.array(pulseItemSchema),
+  items: z.array(pulseItemSchema),
+  fact: z.object({ text: z.string(), source: z.string().nullable() }),
+  challenge: z.object({
+    day: isoDate,
+    title: z.string(),
+    brief: z.string(),
+    minutes: z.number().int(),
+    joined: z.boolean(),
+    people: z.array(userRefSchema),
+  }),
+  updatedAt: z.string().nullable(),
+  /** Sources that could not be read on the last refresh (shown quietly). */
+  failedSources: z.array(z.string()),
+});
+export type Pulse = z.infer<typeof pulseSchema>;

@@ -420,6 +420,33 @@ ok(
   'only admins sync analytics',
 );
 
+// ── Design pulse ──
+const pulse = await member.call('GET', '/api/v1/pulse');
+ok(
+  pulse.status === 200 && pulse.data.fact.text && pulse.data.challenge.title,
+  'design pulse loads with a daily fact and challenge',
+);
+ok(
+  pulse.data.items.concat(pulse.data.highlights).every((i) => /^https?:\/\//.test(i.url)),
+  'pulse articles only link to http(s) pages',
+);
+const joined = await member.call('POST', '/api/v1/pulse/challenge');
+ok(
+  joined.status === 200 && joined.data.joined && joined.data.people.length >= 1,
+  'join the team challenge',
+);
+const seen = await admin.call('GET', '/api/v1/pulse');
+ok(
+  seen.data.challenge.people.length >= 1 && !seen.data.challenge.joined,
+  'teammates see who joined',
+);
+const left = await member.call('DELETE', '/api/v1/pulse/challenge');
+ok(left.status === 200 && !left.data.joined, 'leave the team challenge');
+ok(
+  (await member.call('GET', '/api/v1/pulse/img/not-an-id')).status === 404,
+  'the image relay refuses unknown ids',
+);
+
 ok((await member.call('POST', '/api/v1/auth/logout')).status === 204, 'sign out');
 ok(
   (await member.call('GET', '/api/v1/auth/session')).status === 401,

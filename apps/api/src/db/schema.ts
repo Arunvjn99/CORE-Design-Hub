@@ -293,3 +293,19 @@ export const appUsageDaily = pgTable(
     check('app_usage_daily_app_check', sql`${t.app} in ('ai_studio','pixel')`),
   ],
 );
+
+/** Design pulse: people who joined a day's team design challenge. */
+export const challengeEntries = pgTable(
+  'challenge_entries',
+  {
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => orgs.id),
+    day: date('day', { mode: 'string' }).notNull(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: 'challenge_entries_pk', columns: [t.orgId, t.day, t.userId] })],
+);

@@ -293,6 +293,34 @@
       "Pick the best chat model from the key's models; re-pick automatically when Groq retires one; key checked before saving",
       "Claude",
       "Done"
+    ],
+    [
+      "H12-1",
+      "Design pulse feeds",
+      "Free, key-less feeds (UX Collective, Smashing, Medium UX case studies, UX Planet, NN/g, DEV UX/AI, The Verge AI, Sidebar, Hacker News design/AI filter); cached 2 h; markup stripped, http(s) links only",
+      "Claude",
+      "Done"
+    ],
+    [
+      "H12-2",
+      "Thumbnail relay",
+      "Article thumbnails served through the Hub (https, public hosts, image types only, 2.5 MB cap) so browsers never call third parties and the strict CSP stays",
+      "Claude",
+      "Done"
+    ],
+    [
+      "H12-3",
+      "Daily fact + team challenge",
+      "30 design facts and 20 challenges, same for the whole team each day; join/leave with avatars; audited; RLS table challenge_entries",
+      "Claude",
+      "Done"
+    ],
+    [
+      "H12-4",
+      "Design pulse widget",
+      "One glass widget at the bottom of the dashboard (low priority, loads when scrolled near): short highlight carousel, fact and challenge tiles, filterable article cards with small thumbnails",
+      "Claude",
+      "Done"
     ]
   ],
   "tests": [
@@ -517,6 +545,30 @@
       "Figma",
       "Team/file link parsing; file-only indexing; required-scope message",
       "Pass"
+    ],
+    [
+      "HT-38",
+      "Pulse feeds parsed safely: markup/scripts stripped, javascript: and credential links dropped",
+      "Team/file link parsing; file-only indexing; required-scope message",
+      "Pass"
+    ],
+    [
+      "HT-39",
+      "Pulse refresh survives a failing source; Hacker News kept to design/AI; varied highlights; pictures first",
+      "Team/file link parsing; file-only indexing; required-scope message",
+      "Pass"
+    ],
+    [
+      "HT-40",
+      "Image relay refuses unlisted ids, private hosts and non-images",
+      "Team/file link parsing; file-only indexing; required-scope message",
+      "Pass"
+    ],
+    [
+      "HT-41",
+      "Team challenge join, teammates see it, leave (integration)",
+      "Team/file link parsing; file-only indexing; required-scope message",
+      "Pass"
     ]
   ],
   "checklist": [
@@ -637,6 +689,12 @@
       "2026-12-15",
       "Feature",
       "Parent/child tickets, visual dashboard, Figma file links, Groq automatic model.",
+      "Done"
+    ],
+    [
+      "2026-12-15",
+      "Feature",
+      "Design pulse widget: daily design/AI/tech reading with thumbnails, design fact, team challenge.",
       "Done"
     ]
   ],

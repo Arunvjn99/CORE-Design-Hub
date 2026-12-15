@@ -117,6 +117,12 @@ body {
   -webkit-backdrop-filter: blur(18px) saturate(140%);
 }
 
+/* Inner cards inside a glass widget: a lighter tint, no second blur. */
+@utility glass-soft {
+  background: color-mix(in srgb, var(--color-glass-strong) 55%, transparent);
+  border: 1px solid var(--color-line);
+}
+
 @utility glass-strong {
   background: var(--color-glass-strong);
   border: 1px solid var(--color-line-strong);
