@@ -113,6 +113,27 @@ export function integrationRoutes(deps: AppDeps) {
     };
   };
 
+  /** Removes a saved Azure or Figma token (so a new one can be pasted, or to disconnect). */
+  app.delete('/:kind{azure|figma}/token', async (c) => {
+    const auth = requireRole(c, 'admin');
+    const kind = c.req.param('kind') as 'azure' | 'figma';
+    return c.json(
+      await tx(deps, auth, async (t) => {
+        await t.insert(integrationSettings).values({ orgId: auth.orgId }).onConflictDoNothing();
+        await t
+          .update(integrationSettings)
+          .set(
+            kind === 'azure'
+              ? { azureTokenEnc: null, azureLastError: null, updatedAt: sql`now()` }
+              : { figmaTokenEnc: null, figmaLastError: null, updatedAt: sql`now()` },
+          )
+          .where(eq(integrationSettings.orgId, auth.orgId));
+        await audit(t, auth, `settings.${kind}_token_removed`, null);
+        return view(auth.orgId, t);
+      }),
+    );
+  });
+
   /** Groq key for AI summaries and search answers. Only admins can see that one is set or change it. */
   app.put('/groq', async (c) => {
     const auth = requireRole(c, 'admin');

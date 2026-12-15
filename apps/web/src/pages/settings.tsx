@@ -10,6 +10,8 @@ import {
   BarChart3,
   CheckCircle2,
   Copy,
+  Eye,
+  EyeOff,
   KeyRound,
   Link2,
   RefreshCw,
@@ -269,27 +271,16 @@ function AzureCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) 
             />
           )}
         </Field>
-        <Field
+        <SecretField
           label="Personal access token"
-          hint={
-            a.hasToken
-              ? 'A token is saved. Paste a new one only to replace it.'
-              : 'Needs “Work Items (Read)” scope.'
-          }
-        >
-          {(id, d) => (
-            <Input
-              id={id}
-              aria-describedby={d}
-              type="password"
-              autoComplete="off"
-              disabled={!isAdmin}
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder={a.hasToken ? '•••••••••••• (saved)' : 'Paste token'}
-            />
-          )}
-        </Field>
+          hint="Azure DevOps → User settings → Personal access tokens, with “Work Items (Read)”."
+          saved={a.hasToken}
+          value={token}
+          onChange={setToken}
+          disabled={!isAdmin}
+          removePath="/api/v1/integrations/azure/token"
+          onRemoved={refresh}
+        />
         <ResultLine result={test.data} />
         <ResultLine result={sync.data} />
         <div className="flex flex-wrap gap-2 pt-1">
@@ -442,27 +433,16 @@ function FigmaCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean }) 
             />
           )}
         </Field>
-        <Field
+        <SecretField
           label="Personal access token"
-          hint={
-            f.hasToken
-              ? 'A token is saved. Paste a new one only to replace it.'
-              : 'Figma → Settings → Security → Personal access tokens (file read).'
-          }
-        >
-          {(id, d) => (
-            <Input
-              id={id}
-              aria-describedby={d}
-              type="password"
-              autoComplete="off"
-              disabled={!isAdmin}
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder={f.hasToken ? '•••••••••••• (saved)' : 'Paste token'}
-            />
-          )}
-        </Field>
+          hint="Figma → Settings → Security → Personal access tokens, with read access to File content, File metadata and Projects."
+          saved={f.hasToken}
+          value={token}
+          onChange={setToken}
+          disabled={!isAdmin}
+          removePath="/api/v1/integrations/figma/token"
+          onRemoved={refresh}
+        />
         <ResultLine result={test.data} />
         <ResultLine result={sync.data} />
         <div className="flex flex-wrap gap-2 pt-1">
@@ -595,26 +575,15 @@ function GroqCard({ data }: { data: Integrations }) {
           save.mutate();
         }}
       >
-        <Field
+        <SecretField
           label="Groq API key"
-          hint={
-            data.groq.configured
-              ? 'A key is saved. Paste a new one only to replace it.'
-              : 'Create one at console.groq.com → API Keys, then paste it here.'
-          }
-        >
-          {(id, d) => (
-            <Input
-              id={id}
-              aria-describedby={d}
-              type="password"
-              autoComplete="off"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              placeholder={data.groq.configured ? '••••••••••••' : 'gsk_…'}
-            />
-          )}
-        </Field>
+          hint="Create one at console.groq.com → API Keys, then paste it here."
+          saved={data.groq.configured}
+          value={apiKey}
+          onChange={setApiKey}
+          placeholder="gsk_…"
+          onRemove={() => removeKey.mutateAsync()}
+        />
         <Field label="Model" hint="70B is the most accurate; 8B is the fastest">
           {(id, d) => (
             <Select
@@ -646,19 +615,6 @@ function GroqCard({ data }: { data: Integrations }) {
           >
             Test
           </Button>
-          {data.groq.configured && (
-            <Button
-              variant="danger"
-              className="ml-auto"
-              loading={removeKey.isPending}
-              onClick={() => {
-                if (window.confirm('Remove the Groq key? AI summaries and answers stop working.'))
-                  removeKey.mutate();
-              }}
-            >
-              Remove key
-            </Button>
-          )}
         </div>
       </form>
     </Card>
@@ -709,5 +665,129 @@ function AnalyticsCard({ data, isAdmin }: { data: Integrations; isAdmin: boolean
         </Button>
       )}
     </Card>
+  );
+}
+
+/**
+ * A saved secret shows as "saved" with Replace and Remove; Replace opens an empty, visible-on-demand box
+ * for the new value (saved with the card's Save button). Secrets are never sent back to the browser.
+ */
+function SecretField({
+  label,
+  hint,
+  saved,
+  value,
+  onChange,
+  disabled = false,
+  placeholder = 'Paste token',
+  removePath,
+  onRemoved,
+  onRemove,
+}: {
+  label: string;
+  hint: string;
+  saved: boolean;
+  value: string;
+  onChange: (v: string) => void;
+  disabled?: boolean;
+  placeholder?: string;
+  removePath?: string;
+  onRemoved?: () => void;
+  onRemove?: () => Promise<unknown>;
+}) {
+  const [replacing, setReplacing] = useState(false);
+  const [show, setShow] = useState(false);
+  const remove = useMutation({
+    mutationFn: () => (onRemove ? onRemove() : api('DELETE', removePath ?? '')),
+    onSuccess: () => {
+      setReplacing(false);
+      onChange('');
+      onRemoved?.();
+    },
+  });
+  const editing = !saved || replacing || value !== '';
+  return (
+    <Field label={label} hint={editing ? hint : 'Saved and encrypted. It is never shown again.'}>
+      {(id, d) =>
+        editing ? (
+          <div className="space-y-2">
+            <div className="relative">
+              <Input
+                id={id}
+                aria-describedby={d}
+                type={show ? 'text' : 'password'}
+                autoComplete="off"
+                spellCheck={false}
+                autoFocus={replacing}
+                disabled={disabled}
+                value={value}
+                onChange={(e) => onChange(e.target.value)}
+                placeholder={saved ? 'Paste the new token' : placeholder}
+                className="pr-10 font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => setShow(!show)}
+                className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-1 text-text-faint hover:text-text"
+                aria-label={show ? 'Hide' : 'Show'}
+              >
+                {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+              </button>
+            </div>
+            {saved && (
+              <div className="flex items-center gap-2 text-xs text-text-faint">
+                {value
+                  ? 'Press Save to replace the saved token.'
+                  : 'The saved token stays until you save a new one.'}
+                <button
+                  type="button"
+                  className="ml-auto text-text-muted hover:text-text"
+                  onClick={() => {
+                    onChange('');
+                    setReplacing(false);
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div
+            id={id}
+            aria-describedby={d}
+            className="glass flex flex-wrap items-center gap-2 !rounded-xl p-2 pl-3"
+          >
+            <KeyRound className="size-4 text-success" aria-hidden />
+            <span className="flex-1 text-sm">Token saved</span>
+            {!disabled && (
+              <>
+                <Button size="sm" onClick={() => setReplacing(true)}>
+                  Replace
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  loading={remove.isPending}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `Remove the saved ${label.toLowerCase()}? Syncing stops until a new one is saved.`,
+                      )
+                    )
+                      remove.mutate();
+                  }}
+                >
+                  Remove
+                </Button>
+              </>
+            )}
+            {remove.error && (
+              <p className="w-full text-xs text-danger">{errorText(remove.error)}</p>
+            )}
+          </div>
+        )
+      }
+    </Field>
   );
 }

@@ -391,6 +391,18 @@ ok(
   'admin removes the Groq key',
 );
 
+// ── Remove saved tokens ──
+ok(
+  (await member.call('DELETE', '/api/v1/integrations/figma/token')).status === 403,
+  'a member cannot remove tokens',
+);
+const noAz = await admin.call('DELETE', '/api/v1/integrations/azure/token');
+ok(noAz.status === 200 && noAz.data.azure.hasToken === false, 'admin removes the Azure token');
+ok(
+  (await admin.call('DELETE', '/api/v1/integrations/github/token')).status === 404,
+  'unknown token kinds are not found',
+);
+
 // ── Analytics ──
 const an = await member.call('GET', '/api/v1/analytics?days=30');
 ok(an.status === 200 && an.data.daily.length === 30 && an.data.totals, 'analytics page loads');

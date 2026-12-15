@@ -452,6 +452,12 @@
       "Figma",
       "Missing-scope and team-refusal answers produce plain instructions; test reports readable teams",
       "Pass"
+    ],
+    [
+      "HT-33",
+      "Settings",
+      "Saved tokens show Replace / Remove (Azure, Figma, Groq); admin-only removal endpoint; checked in the browser",
+      "Pass"
     ]
   ],
   "checklist": [
@@ -560,6 +566,12 @@
       "2026-12-15",
       "Fix",
       "Figma: exact refusal reason (missing permission / team access) and Test checks team access like the sync.",
+      "Done"
+    ],
+    [
+      "2026-12-15",
+      "Feature",
+      "Settings: Replace and Remove buttons for saved Azure, Figma and Groq tokens (with show/hide while pasting).",
       "Done"
     ]
   ],
