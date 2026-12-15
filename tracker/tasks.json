@@ -548,26 +548,26 @@
     ],
     [
       "HT-38",
-      "Pulse feeds parsed safely: markup/scripts stripped, javascript: and credential links dropped",
-      "Team/file link parsing; file-only indexing; required-scope message",
+      "Design pulse",
+      "Feeds parsed safely: markup/scripts stripped, javascript: and credential links dropped",
       "Pass"
     ],
     [
       "HT-39",
-      "Pulse refresh survives a failing source; Hacker News kept to design/AI; varied highlights; pictures first",
-      "Team/file link parsing; file-only indexing; required-scope message",
+      "Design pulse",
+      "Refresh survives a failing source; Hacker News kept to design/AI; varied highlights; pictures first",
       "Pass"
     ],
     [
       "HT-40",
+      "Design pulse",
       "Image relay refuses unlisted ids, private hosts and non-images",
-      "Team/file link parsing; file-only indexing; required-scope message",
       "Pass"
     ],
     [
       "HT-41",
+      "Design pulse",
       "Team challenge join, teammates see it, leave (integration)",
-      "Team/file link parsing; file-only indexing; required-scope message",
       "Pass"
     ]
   ],
